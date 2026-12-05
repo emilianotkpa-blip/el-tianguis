@@ -2431,6 +2431,12 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .select-wrap { position: relative; display: block; }
 .select-trigger {
   width: 100%;
+  /* Ancho mínimo = lo que mide "Contenedores" con su flecha. En barras de
+     filtro el campo toma el ancho de lo elegido: con "Todos" quedaba una
+     cajita y el campo daba brincos al cambiar de opción. Los nombres más
+     largos lo siguen estirando. En `em` para que valga igual en las
+     variantes con letra más chica (filtro, compacto). */
+  min-width: 11em;
   min-height: var(--control-h);
   padding: 11px 14px;
   display: flex;
@@ -2520,6 +2526,7 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 /* Sin caja: para el selector de sucursal que va dentro de una frase */
 .select-plano { display: inline-block; vertical-align: baseline; }
 .select-plano .select-trigger {
+  min-width: 0;   /* va dentro de una frase: un hueco fijo se vería raro */
   min-height: 0;
   padding: 2px 4px;
   border-color: transparent;
