@@ -138,6 +138,16 @@ html, body { margin: 0; padding: 0; height: 100%; }
    sigue intacto, que ese sí hace falta para moverse sin ratón. */
 html { -webkit-tap-highlight-color: transparent; }
 
+/* App instalada: sin "jalar para recargar". Al subir de golpe en una lista
+   larga el navegador recargaba el panel y se perdía lo que estaba a medias.
+   Para recargar está el botón de la cabecera. En una pestaña normal del
+   navegador el gesto se queda, ahí es lo que la gente espera.
+   `contain` y no `none`: se conserva el rebote al llegar al borde, solo se
+   corta la recarga. */
+@media (display-mode: standalone), (display-mode: fullscreen), (display-mode: minimal-ui) {
+  html, body { overscroll-behavior-y: contain; }
+}
+
 /* Lo que se presiona no se selecciona: al mantener el dedo sobre un botón o
    una pestaña, el navegador seleccionaba su texto y lo pintaba de azul. El
    texto normal sí se puede seguir seleccionando y copiando — folios, nombres
