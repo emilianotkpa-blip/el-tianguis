@@ -1750,6 +1750,42 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
    altura en todas las tarjetas */
 .verif-foto.sin-foto { background: var(--bg-sunken); color: var(--text-muted); }
 
+/* ============ FOTO EN LA LISTA DE PRODUCTOS ============ */
+/* Miniatura junto al nombre: con foto se ve la foto (así se nota si está
+   mal puesta); sin foto, un recuadro punteado que abre la edición */
+.prod-nombre { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.prod-mini {
+  flex: none;
+  width: 32px; height: 32px;
+  display: grid; place-items: center;
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: #fff;   /* las fotos de producto vienen sobre blanco */
+}
+.prod-mini img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.prod-mini.sin-foto {
+  background: var(--bg-sunken);
+  border-style: dashed;
+  border-color: var(--border-strong);
+  color: var(--text-muted);
+  transition: color var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.prod-mini.sin-foto:hover,
+.prod-mini.sin-foto:focus-visible { color: var(--wine-700); border-color: var(--wine-700); outline: none; }
+[data-theme="dark"] .prod-mini.sin-foto:hover,
+[data-theme="dark"] .prod-mini.sin-foto:focus-visible { color: var(--gold-500); border-color: var(--gold-500); }
+
+/* Contador de avance en la barra de filtros */
+.avance-fotos {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  white-space: nowrap;
+}
+.avance-fotos svg { color: var(--text-muted); }
+
 /* ============ MI PERFIL ============ */
 .perfil-grid {
   display: grid;
@@ -4155,6 +4191,8 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
     text-align: left;
   }
   .table.tarjetas-movil td.td-titulo::before { display: none; }
+  /* En la tarjeta hay sitio: la miniatura crece y se toca bien con el pulgar */
+  .table.tarjetas-movil .prod-mini { width: 44px; height: 44px; }
   .table.tarjetas-movil td.actions-cell {
     justify-content: flex-end;
     gap: 8px;

@@ -37,6 +37,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
   const [search, setSearch]       = useState("")
   const [tipoFiltro, setTipoFiltro] = useState("all")
   const [factF, setFactF]         = useState("todos")
+  const [fotoF, setFotoF]         = useState("todas")
   const [editing, setEditing]     = useState(null)
   const [showNew, setShowNew]     = useState(false)
   const [invAbierto, setInvAbierto] = useState(false)
@@ -164,6 +165,8 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
       if (tipoFiltro !== "all" && p.tipo !== tipoFiltro) return false
       if (factF === "si" && !p.facturable) return false
       if (factF === "no" && p.facturable) return false
+      if (fotoF === "con" && !p.imagen) return false
+      if (fotoF === "sin" && p.imagen) return false
       if (search) {
         const q = search.toLowerCase()
         const match = coincide(q, p.name, p.sku, p.tipo, p.codigoBarras, p.marca)
@@ -171,11 +174,18 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
         if (!match) return false
       }
       return true
-    }), [productos, search, tipoFiltro, factF])
+    }), [productos, search, tipoFiltro, factF, fotoF])
+
+  // Avance de fotos: cuenta dentro del tipo elegido, para poder ir por tandas
+  // ("Contenedores: 12 de 35 con foto")
+  const avanceFotos = useMemo(() => {
+    const base = tipoFiltro === "all" ? productos : productos.filter(p => p.tipo === tipoFiltro)
+    return { con: base.filter(p => p.imagen).length, total: base.length }
+  }, [productos, tipoFiltro])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const paged      = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-  useMemo(() => setPage(1), [search, tipoFiltro, factF])
+  useMemo(() => setPage(1), [search, tipoFiltro, factF, fotoF])
 
   // ── Cambio de tipo ────────────────────────────────────
   const handleTipoChange = (nuevoTipo) => {
@@ -393,6 +403,22 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
                 { value: "no",    label: "Sin factura" },
               ]}
             />
+            <Select
+              value={fotoF}
+              onChange={(e) => setFotoF(e.target.value)}
+              className="select-filtro"
+              ariaLabel="Filtrar por foto"
+              options={[
+                { value: "todas", label: "Con y sin foto" },
+                { value: "con",   label: "Con foto" },
+                { value: "sin",   label: "Sin foto" },
+              ]}
+            />
+            <span className="avance-fotos" title="Productos con foto">
+              <Icon name="camera" size={13} />
+              <strong className="tnum">{avanceFotos.con}</strong>
+              <span className="muted">de {avanceFotos.total} con foto</span>
+            </span>
             {tipoFiltro !== "all" && filtered.length > 1 && (
               <button
                 className="btn btn-default btn-sm"
@@ -463,7 +489,27 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
                       />
                     </td>
                     <td className="tnum" data-label="Código" style={{ fontSize: 11.5 }}>{p.sku}</td>
-                    <td data-label="Producto" className="td-titulo"><strong>{p.name}</strong></td>
+                    <td data-label="Producto" className="td-titulo">
+                      <span className="prod-nombre">
+                        {p.imagen ? (
+                          <span className="prod-mini">
+                            <img src={p.imagen} alt="" loading="lazy" decoding="async" width="32" height="32" />
+                          </span>
+                        ) : (
+                          // Sin foto: el recuadro es un atajo para subirla
+                          <button
+                            type="button"
+                            className="prod-mini sin-foto"
+                            title="Sin foto · toca para agregarla"
+                            aria-label={`Agregar foto a ${p.name}`}
+                            onClick={e => { e.stopPropagation(); openEdit(p) }}
+                          >
+                            <Icon name="cameraOff" size={15} />
+                          </button>
+                        )}
+                        <strong>{p.name}</strong>
+                      </span>
+                    </td>
                     <td data-label="Tipo"><span className="badge badge-neutral">{tipoLabel(p.tipo, TIPOS_CONFIG)}</span></td>
                     <td data-label="Presentaciones" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{presLabels}</td>
                     <td className="num" data-label="Precio ref.">{precioRef > 0 ? fmtMoney(precioRef) : <span className="muted">—</span>}</td>
