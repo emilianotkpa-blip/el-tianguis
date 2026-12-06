@@ -468,6 +468,9 @@ async function quienEs(token) {
   // y cerraba la puerta hasta a dirección. Se recuerda junto con la sesión,
   // así que es una consulta por minuto, no una por petición.
   const fila = await perfilDe(email).catch(() => null)
+  // Dado de baja en Equipo: fuera también a media sesión, no solo al entrar.
+  // (Si NocoDB no respondió, fila es null y se deja pasar como antes.)
+  if (fila && (fila.Activo === false || fila.Activo === 0)) { sesiones.delete(token); return null }
   const dato = {
     email, id: u.id,
     nombre: fila?.Nombre ?? "",
@@ -491,7 +494,22 @@ app.post("/api/auth/refresh", async (req, res) => {
   })
   const d = await r.json().catch(() => ({}))
   if (!r.ok) return res.status(401).json({ error: "La sesión expiró" })
-  res.json({ ok: true, token: d.access_token, refresh_token: d.refresh_token })
+
+  // Con "entrar con huella" esta es también la puerta de entrada: la sesión
+  // guardada en el teléfono puede durar semanas. Igual que el login, quien
+  // manda sobre el acceso es Equipo: dado de baja ahí, ya no renueva.
+  // Si NocoDB no responde se deja pasar (es una renovación, no un login), para
+  // no sacar a todos a media venta por un tropiezo de la base.
+  const correo = String(d.user?.email ?? "").toLowerCase()
+  let fila = null
+  try { fila = correo ? await perfilDe(correo) : null } catch { fila = undefined }
+  if (fila === null || fila?.Activo === false || fila?.Activo === 0) {
+    return res.status(403).json({ error: "Tu cuenta no está activa. Habla con dirección." })
+  }
+  res.json({
+    ok: true, token: d.access_token, refresh_token: d.refresh_token,
+    ...(fila ? { user: usuarioPublico(fila, correo) } : {}),
+  })
 })
 
 app.post("/api/login", async (req, res) => {

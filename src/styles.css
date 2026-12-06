@@ -419,6 +419,38 @@ input:disabled, select:disabled, textarea:disabled {
 .btn-primary:disabled { opacity: .6; cursor: not-allowed; }
 .login-form .btn-primary { margin-top: 4px; }
 
+/* Entrar con huella: un botón grande y nada más que distraiga */
+.login-huella { display: flex; flex-direction: column; align-items: center; text-align: center; }
+.login-huella .login-logo { margin-bottom: 10px; }
+.login-huella h2 { margin-bottom: 6px; }
+.lh-texto { margin: 0 0 20px; color: var(--text-muted); font-size: var(--fs-sm); line-height: 1.5; }
+.login-huella .login-error { width: 100%; margin-bottom: 14px; text-align: left; box-sizing: border-box; }
+.lh-boton {
+  display: flex; flex-direction: column; align-items: center; gap: 10px;
+  width: 100%;
+  padding: 20px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--wine-800);
+  background: var(--wine-700);
+  color: #fff;
+  font-size: 15px; font-weight: 600;
+  transition: background var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
+}
+.lh-boton:hover:not(:disabled) { background: var(--wine-800); }
+.lh-boton:active:not(:disabled) { transform: scale(.98); }
+.lh-boton:disabled { opacity: .7; cursor: progress; }
+.lh-enlace {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  margin-top: 14px;
+  padding: 8px 10px;
+  border: 0; background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+  text-decoration: underline; text-underline-offset: 3px;
+}
+.lh-enlace:hover:not(:disabled) { color: var(--text); }
+.login-form .lh-enlace { margin-top: 0; align-self: center; }
+
 
 /* ============ APP SHELL ============ */
 .app {
@@ -1867,6 +1899,10 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
   font-size: var(--fs-2xs); color: var(--text-muted); line-height: 1.55;
 }
 .perfil-titulo { margin: 0 0 14px; font-size: var(--fs-md); font-weight: 700; }
+.perfil-huella .perfil-titulo { display: flex; align-items: center; gap: 8px; }
+.perfil-huella .perfil-titulo svg { color: var(--wine-700); }
+[data-theme="dark"] .perfil-huella .perfil-titulo svg { color: var(--gold-500); }
+.perfil-huella .perfil-nota { margin: 0 0 14px; }
 .perfil-form { display: flex; flex-direction: column; gap: 14px; }
 /* El ojo va dentro del campo, como en el login */
 .perfil-campo { position: relative; }

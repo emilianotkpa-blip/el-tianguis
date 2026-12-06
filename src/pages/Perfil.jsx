@@ -2,6 +2,7 @@ import { useState, useEffect } from "react"
 import Icon from "../components/Icon"
 import { getPerfil, cambiarContrasena } from "../api"
 import { SUCURSALES } from "../data"
+import { huellaGuardada, huellaDisponible, activarHuella, olvidarHuella } from "../huella"
 
 const MINIMO = 8
 
@@ -18,6 +19,30 @@ export default function PerfilPage({ addToast, user }) {
   const [guardando, setGuardando] = useState(false)
 
   useEffect(() => { getPerfil().then(setPerfil).catch(() => setPerfil({ gestionable: false })) }, [])
+
+  // ── Huella en este teléfono ────────────────────────────
+  const correo = String(user?.email ?? "").toLowerCase()
+  const [conHuella, setConHuella] = useState(() => huellaGuardada()?.email === correo)
+  const [puedeHuella, setPuedeHuella] = useState(null)   // null = revisando
+  const [activando, setActivando] = useState(false)
+  useEffect(() => { huellaDisponible().then(setPuedeHuella) }, [])
+
+  const activar = async () => {
+    setActivando(true)
+    try {
+      await activarHuella({ email: correo, name: user?.name, refresh: sessionStorage.getItem("elt_refresh") })
+      try { localStorage.removeItem("elt_huella_no") } catch {}
+      setConHuella(true)
+      addToast({ kind: "ok", msg: "Listo: la próxima vez entra con tu huella" })
+    } catch (err) {
+      addToast({ kind: "err", msg: err.name === "NotAllowedError" ? "No se activó la huella" : (err.message || "No se pudo activar la huella") })
+    } finally { setActivando(false) }
+  }
+  const quitar = () => {
+    olvidarHuella()
+    setConHuella(false)
+    addToast({ kind: "ok", msg: "Este teléfono ya no entra con tu huella" })
+  }
 
   const datos = { ...(user ?? {}), ...(perfil ?? {}) }
   const sucursal = SUCURSALES.find(s => s.id === (datos.sucursalDefault || "").toLowerCase())
@@ -56,7 +81,7 @@ export default function PerfilPage({ addToast, user }) {
       <div className="page-header">
         <div>
           <h1 className="page-title">Mi perfil</h1>
-          <p className="page-subtitle">Tu cuenta y tu contraseña</p>
+          <p className="page-subtitle">Tu cuenta, tu contraseña y tu huella</p>
         </div>
       </div>
 
@@ -117,6 +142,33 @@ export default function PerfilPage({ addToast, user }) {
                   <Icon name="check" size={13} /> {guardando ? "Cambiando…" : "Cambiar contraseña"}
                 </button>
               </form>
+            )}
+          </div>
+        </div>
+        <div className="card perfil-huella">
+          <div className="card-body">
+            <h2 className="perfil-titulo"><Icon name="fingerprint" size={16} /> Entrar con huella</h2>
+            {conHuella ? (
+              <>
+                <p className="perfil-nota">
+                  <strong>Activada en este teléfono.</strong> Al abrir la app te pide la huella en lugar de la contraseña.
+                </p>
+                <button type="button" className="btn btn-default" onClick={quitar}>Quitar de este teléfono</button>
+              </>
+            ) : puedeHuella === false ? (
+              <p className="perfil-nota">
+                Este aparato no tiene huella o el navegador no lo permite. Funciona en el teléfono con la app instalada.
+              </p>
+            ) : (
+              <>
+                <p className="perfil-nota">
+                  Entra sin escribir tu contraseña. Actívala solo en tu teléfono: en un aparato compartido,
+                  cualquiera con su huella registrada ahí podría entrar como tú.
+                </p>
+                <button type="button" className="btn btn-wine" onClick={activar} disabled={activando || puedeHuella === null}>
+                  <Icon name="fingerprint" size={14} /> {activando ? "Esperando la huella…" : "Activar en este teléfono"}
+                </button>
+              </>
             )}
           </div>
         </div>

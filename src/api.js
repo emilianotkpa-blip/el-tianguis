@@ -1,11 +1,12 @@
 import { TIPOS_CONFIG } from "./data"
+import { leerRefresh, guardarRefresh } from "./huella"
 
 // El token de Supabase dura una hora y la jornada es más larga: si caducó a
 // media venta, se renueva sin sacar a nadie. Una sola renovación a la vez, para
 // que diez peticiones en paralelo no pidan diez tokens.
 let renovando = null
 async function renovarSesion() {
-  const refresh = sessionStorage.getItem("elt_refresh")
+  const refresh = leerRefresh()
   if (!refresh) return null
   renovando = renovando ?? fetch("/api/auth/refresh", {
     method: "POST",
@@ -15,7 +16,7 @@ async function renovarSesion() {
     const d = await r.json().catch(() => ({}))
     if (!r.ok || !d.token) return null
     sessionStorage.setItem("elt_token", d.token)
-    if (d.refresh_token) sessionStorage.setItem("elt_refresh", d.refresh_token)
+    guardarRefresh(d.refresh_token)
     return d.token
   }).finally(() => { renovando = null })
   return renovando
@@ -48,6 +49,25 @@ const json  = (body) => ({ method: "POST",  headers: { "Content-Type": "applicat
 const patch = (body) => ({ method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
 
 export const postLogin   = (b) => apiFetch("/api/login", json(b))
+
+// Entrar con huella: el teléfono ya confirmó a la persona; aquí se cambia el
+// token guardado por una sesión nueva. Va sin apiFetch porque un 401 aquí no
+// es "se venció a media jornada" sino "ese token ya no sirve": no hay que
+// recargar la página, sino pedir la contraseña.
+export async function entrarConToken(refresh_token) {
+  const r = await fetch("/api/auth/refresh", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ refresh_token }),
+  })
+  const d = await r.json().catch(() => ({}))
+  if (!r.ok || !d.token) {
+    const err = new Error(d.error ?? "No se pudo entrar")
+    err.status = r.status
+    throw err
+  }
+  return d
+}
 export const getStats    = ()  => apiFetch("/api/stats")
 export const getAlertas  = ()  => apiFetch("/api/alertas")
 

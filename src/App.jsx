@@ -1032,6 +1032,10 @@ export default function App() {
   const userEfectivo = verComo ? { ...user, ...verComo, role: verComo.rol } : user
 
   const handleLogout = () => {
+    // La huella se queda (es de este teléfono), pero no se pide al salir:
+    // el login la ofrece con un botón en vez de saltar solo
+    sessionStorage.setItem("elt_salio", "1")
+    sessionStorage.removeItem("elt_refresh")
     sessionStorage.removeItem("elt_token")
     sessionStorage.removeItem("elt_user")
     sessionStorage.removeItem("elt_page")
