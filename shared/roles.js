@@ -45,6 +45,12 @@ export const puedeElegirSucursal  = (user) =>
   puedeVer(user, "gerente") && !tieneSucursalFija(user) && !entraSinElegirSucursal(user)
 export const puedeAsignarSucursal = (user) => puedeVer(user, "directivo")
 
+// Dirección entra viendo todas, pero a veces trabaja un día entero en una
+// sola: puede ponerse en una sucursal y volver a "todas" cuando quiera desde
+// el menú lateral. Mientras esté en "todas" no crea notas ni cobra.
+export const puedeCambiarSucursal = (user) =>
+  puedeElegirSucursal(user) || entraSinElegirSucursal(user)
+
 // Las sucursales se escriben de varias formas según de dónde venga el dato:
 // "centro", "Centro", "Tianguis Centro"… Se comparan siempre normalizadas.
 export function normalizaSucursal(v) {

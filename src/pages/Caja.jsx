@@ -3,6 +3,7 @@ import { createPortal } from "react-dom"
 import Icon from "../components/Icon"
 import { TableSkeleton } from "../components/Skeleton"
 import VentaRapida from "./VentaRapida"
+import ElegirSucursal from "../components/ElegirSucursal"
 import Select from "../components/Select"
 import Stepper from "../components/Stepper"
 import NotaImpresa from "../components/NotaImpresa"
@@ -378,7 +379,10 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
 // "centro" se lee mal en una lista donde se mezclan las tres.
 const nombreSucursal = (s) => SUCURSALES.find(x => x.id === String(s ?? "").toLowerCase())?.name ?? (s || "—")
 
-export default function CajaPage({ addToast, sucursalActiva, user }) {
+export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, user }) {
+  // Dirección en "todas las sucursales": revisa la caja, pero no cobra
+  const sinSucursal = !sucursalActiva
+  const porQueNo    = sinSucursal ? "Elige una sucursal para cobrar" : undefined
   const [notas, setNotas]         = useState([])
   const [loading, setLoading]     = useState(true)
   const [selected, setSelected]   = useState(null)
@@ -661,7 +665,7 @@ export default function CajaPage({ addToast, sucursalActiva, user }) {
               </div>
               <div style={{ display: "flex", gap: 10 }}>
                 <button className="btn btn-default" style={{ flex: 1 }} onClick={() => setPreviewNota(null)}>Cancelar</button>
-                <button className="btn btn-wine" style={{ flex: 1 }} onClick={() => { setWizardNota(previewNota); setPreviewNota(null) }}>
+                <button className="btn btn-wine" style={{ flex: 1 }} disabled={sinSucursal} title={porQueNo} onClick={() => { setWizardNota(previewNota); setPreviewNota(null) }}>
                   <Icon name="check" size={13} /> Sí, cobrar esta nota
                 </button>
               </div>
@@ -711,7 +715,7 @@ export default function CajaPage({ addToast, sucursalActiva, user }) {
           </div>
           <div className="page-actions">
             {/* El cajero puede vender sin pasar por el flujo de tres pasos */}
-            <button className="btn btn-wine" onClick={() => setVentaRapida(true)}>
+            <button className="btn btn-wine" disabled={sinSucursal} title={porQueNo} onClick={() => setVentaRapida(true)}>
               <Icon name="cart" size={14} /> Venta rápida
             </button>
             <div className="range-toggle">
@@ -741,6 +745,10 @@ export default function CajaPage({ addToast, sucursalActiva, user }) {
             )}
           </div>
         </div>
+
+        {sinSucursal && vista === "cola" && (
+          <ElegirSucursal accion="cobrar o hacer una venta rápida" onElegir={onElegirSucursal} />
+        )}
 
         {/* ── Vista Historial ────────────────────────── */}
         {vista === "historial" && (
@@ -851,7 +859,7 @@ export default function CajaPage({ addToast, sucursalActiva, user }) {
                                 <td className="muted" data-label="Items">{its.length} prod.</td>
                                 <td className="num td-importe" data-label="Total"><strong>{fmtMoney(n.Total ?? 0)}</strong></td>
                                 <td className="actions-cell">
-                                  <button className="btn btn-wine btn-sm" onClick={e => { e.stopPropagation(); setWizardNota(n) }}>
+                                  <button className="btn btn-wine btn-sm" disabled={sinSucursal} title={porQueNo} onClick={e => { e.stopPropagation(); setWizardNota(n) }}>
                                     Cobrar
                                   </button>
                                 </td>
@@ -991,6 +999,7 @@ export default function CajaPage({ addToast, sucursalActiva, user }) {
                   <button
                     className="btn btn-wine"
                     style={{ fontSize: 16, padding: "14px 0", borderRadius: 8 }}
+                    disabled={sinSucursal} title={porQueNo}
                     onClick={() => setWizardNota(selected)}
                   >
                     <Icon name="check" size={16} /> Cobrar {fmtMoney(totals.total)}

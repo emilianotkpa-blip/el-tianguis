@@ -25,7 +25,8 @@ import { getStats, getAlertas, getCatalogo, getClientes, getPrinters, printFolio
 import logoUrl from "./assets/logo.jpeg"
 import LogoAnimado from "./components/LogoAnimado"
 import { HOJAS, hojaGuardada, aplicarHoja } from "./impresion"
-import { puedeVer, esAdmin, puedeElegirSucursal, entraSinElegirSucursal, sucursalParaOperar, TODAS, esTodas } from "../shared/roles"
+import { puedeVer, esAdmin, puedeElegirSucursal, entraSinElegirSucursal, puedeCambiarSucursal, sucursalParaOperar, TODAS, esTodas } from "../shared/roles"
+import ElegirSucursal from "./components/ElegirSucursal"
 import { coincide } from "./buscar"
 import VerComo from "./components/VerComo"
 
@@ -131,7 +132,7 @@ function SinSucursal({ user, onSalir }) {
   )
 }
 
-function SucursalPicker({ user, onSelect }) {
+function SucursalPicker({ user, onSelect, conTodas = false }) {
   return (
     <div style={{
       position: "fixed", inset: 0, background: "var(--bg)",
@@ -145,12 +146,38 @@ function SucursalPicker({ user, onSelect }) {
         <h2 style={{ fontSize: 22, fontWeight: 700, margin: 0 }}>¿Desde dónde estás trabajando hoy?</h2>
         <p style={{ fontSize: 13, color: "var(--text-muted)", marginTop: 6 }}>
           Todas las ventas y cobros se registrarán en la sucursal seleccionada.
+          {conTodas && <><br />En «Todas las sucursales» ves el negocio completo, pero no se crean notas ni se cobra.</>}
         </p>
       </div>
 
-      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", justifyContent: "center", maxWidth: 700 }}>
+      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", justifyContent: "center", maxWidth: conTodas ? 1060 : 700 }}>
+        {conTodas && (
+          <button
+            onClick={() => onSelect(TODAS)}
+            style={{
+              display: "flex", flexDirection: "column", alignItems: "center",
+              gap: 10, padding: "28px 32px", minWidth: 180,
+              background: "var(--bg-elev)",
+              border: esTodas(user.sucursal) ? "2px solid var(--gold-500)" : "2px solid var(--border)",
+              borderRadius: 14, cursor: "pointer",
+              transition: "all .15s ease",
+              color: "var(--text)",
+            }}
+            className="suc-card"
+          >
+            <span style={{ fontSize: 40 }}>🏙️</span>
+            <div style={{ textAlign: "center" }}>
+              <div style={{ fontWeight: 700, fontSize: 15 }}>Todas las sucursales</div>
+              <div style={{ fontSize: 11, opacity: .65, marginTop: 3 }}>Vista de dirección</div>
+              <div style={{ fontSize: 10, opacity: .5, marginTop: 4, maxWidth: 180, lineHeight: 1.4 }}>
+                Solo consulta: sin crear notas ni cobrar
+              </div>
+            </div>
+          </button>
+        )}
         {SUCURSALES.map(s => {
-          const isDefault = user.sucursalDefault === s.id
+          // Dirección no tiene "su" sucursal: se resalta la que tiene abierta
+          const isDefault = conTodas ? user.sucursal === s.id : user.sucursalDefault === s.id
           return (
             <button
               key={s.id}
@@ -180,7 +207,7 @@ function SucursalPicker({ user, onSelect }) {
                 <span style={{
                   fontSize: 10, background: "var(--gold-500)", color: "#000",
                   borderRadius: 99, padding: "2px 8px", fontWeight: 600,
-                }}>Tu sucursal</span>
+                }}>{conTodas ? "Abierta ahora" : "Tu sucursal"}</span>
               )}
             </button>
           )
@@ -361,7 +388,11 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
 
   const renderPage = () => {
     switch (page) {
-      case "ventas":             return <VentasPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} preloadedCatalogo={preloadedData?.catalogo} preloadedClientes={preloadedData?.clientes} sharedCart={sharedCart} clearSharedCart={() => setSharedCart([])} onIrACaja={() => setPage("caja")} />
+      // En "todas" no hay dónde registrar la nota: primero se elige sucursal.
+      // Lo que traiga Báscula espera en sharedCart y entra al elegir.
+      case "ventas":             return esTodas(user.sucursal)
+        ? <ElegirSucursal variante="pantalla" accion="crear notas" onElegir={onCambiarSucursalDirecto} />
+        : <VentasPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} preloadedCatalogo={preloadedData?.catalogo} preloadedClientes={preloadedData?.clientes} sharedCart={sharedCart} clearSharedCart={() => setSharedCart([])} onIrACaja={() => setPage("caja")} />
       case "productos":          return <ProductosPage addToast={addToast} sucursalActiva={sucursalParaOperar(user.sucursal)} />
       case "facturas":           return puedeVer(user, "gerente")
                                    ? <FacturasPage addToast={addToast} />
@@ -383,7 +414,8 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
       case "perfil":             return <PerfilPage addToast={addToast} user={user} />
       case "clientes":           return <ClientesPage addToast={addToast} />
       case "inventarios":        return <InventariosPage addToast={addToast} sucursalActiva={sucursalParaOperar(user.sucursal)} user={user} />
-      case "caja":               return <CajaPage addToast={addToast} sucursalActiva={sucursalParaOperar(user.sucursal)} user={user} />
+      // En "todas" la caja se puede revisar, pero no cobrar: sin sucursal llega null
+      case "caja":               return <CajaPage addToast={addToast} sucursalActiva={esTodas(user.sucursal) ? null : user.sucursal} onElegirSucursal={onCambiarSucursalDirecto} user={user} />
       case "balanza":            return <BásculaPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} sharedCartCount={sharedCart.length} onAddToVentas={(item) => { addToSharedCart(item); navTo("ventas") }} />
       case "utilidades":         return puedeVer(user, "directivo")
                                    ? <UtilidadesPage />
@@ -407,7 +439,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
         {/* Quien no puede elegir sucursal igual necesita saber en cuál está
             trabajando: se muestra, pero sin ser un botón. */}
         {user.sucursal && (() => {
-          const puedeCambiar = puedeElegirSucursal(user)
+          const puedeCambiar = puedeCambiarSucursal(user)
           const Caja = puedeCambiar ? "button" : "div"
           return (
             <Caja
@@ -429,7 +461,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
                     : (SUCURSALES.find(s => s.id === user.sucursal)?.name ?? user.sucursal)}
                 </div>
                 <div style={{ fontSize: 9, color: "rgba(255,255,255,.4)", marginTop: 1 }}>
-                  {esTodas(user.sucursal) ? "vista de dirección"
+                  {esTodas(user.sucursal) ? "toca para cambiar"
                     : puedeCambiar ? "toca para cambiar" : "asignada por dirección"}
                 </div>
               </div>
@@ -966,9 +998,11 @@ export default function App() {
     // De gerencia para arriba se elige sucursal al entrar. Para abajo se
     // trabaja en la que dirección haya asignado en Equipo; si no le pusieron
     // ninguna, se avisa en vez de dejar pasar sin sucursal.
-    // Dirección no elige: entra viendo el negocio completo.
+    // Dirección no elige: entra viendo el negocio completo. Si en esta misma
+    // sesión ya se puso en una sucursal (y solo recargó la página), sigue ahí:
+    // volver a "todas" a media jornada le bloquearía ventas y cobros.
     if (entraSinElegirSucursal(u)) {
-      setUser({ ...u, sucursal: TODAS })
+      setUser({ ...u, sucursal: u?.sucursalElegida && u?.sucursal ? u.sucursal : TODAS })
       return
     }
     if (!puedeElegirSucursal(u)) {
@@ -981,7 +1015,8 @@ export default function App() {
 
   const handleSucursalSelect = useCallback((sucId) => {
     setUser(prev => {
-      const updated = { ...prev, sucursal: sucId }
+      // `sucursalElegida`: la eligió a mano en esta sesión (ver handleSplashDone)
+      const updated = { ...prev, sucursal: sucId, sucursalElegida: true }
       sessionStorage.setItem("elt_user", JSON.stringify(updated))
       return updated
     })
@@ -1009,8 +1044,8 @@ export default function App() {
     <>
       {splash && <SplashScreen progress={splashProgress} statusText={splashStatus} onDone={handleSplashDone} />}
       {!splash && !user && <Login onLogin={handleLogin} />}
-      {!splash && user && showSucPicker && puedeElegirSucursal(user) && (
-        <SucursalPicker user={user} onSelect={handleSucursalSelect} />
+      {!splash && user && showSucPicker && puedeCambiarSucursal(user) && (
+        <SucursalPicker user={user} onSelect={handleSucursalSelect} conTodas={entraSinElegirSucursal(user)} />
       )}
       {!splash && user && !user.sucursal && !puedeElegirSucursal(user) && (
         <SinSucursal user={user} onSalir={handleLogout} />
