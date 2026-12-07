@@ -387,9 +387,12 @@ app.post("/api/chat", async (req, res) => {
 // sabe quién es. Sin configurar, sigue el login viejo contra NocoDB: así se
 // puede desplegar y comprobar antes de mover a nadie.
 const SESSION_TOKEN = process.env.SESSION_TOKEN || "dev-insecure-token"
-const SUPA_URL     = (process.env.SUPABASE_URL || "").replace(/\/$/, "")
-const SUPA_ANON    = process.env.SUPABASE_ANON_KEY
-const SUPA_SERVICE = process.env.SUPABASE_SERVICE_ROLE
+// Acepta también los nombres de la bóveda (`*_TIANGUIS`): así están pegadas
+// en EasyPanel, y con solo los nombres cortos el login nuevo nunca se encendía.
+const env = (nombre) => process.env[nombre] || process.env[`${nombre}_TIANGUIS`]
+const SUPA_URL     = (env("SUPABASE_URL") || "").replace(/\/$/, "")
+const SUPA_ANON    = env("SUPABASE_ANON_KEY")
+const SUPA_SERVICE = env("SUPABASE_SERVICE_ROLE")
 const conSupabase  = () => Boolean(SUPA_URL && SUPA_ANON)
 
 const supa = (ruta, opts = {}, llave = SUPA_ANON) => fetch(SUPA_URL + ruta, {
