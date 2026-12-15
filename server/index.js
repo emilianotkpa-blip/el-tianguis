@@ -119,6 +119,9 @@ const T = {
   depositos:        process.env.NOCO_TABLE_DEPOSITOS   || "m1yd40e8ax31pls",
 }
 
+// Activo se filtra en JS: NocoDB responde 422 a "(Activo,neq,false)" sobre campos Checkbox
+const soloActivos = (rows) => rows.filter((p) => p.Activo !== false && p.Activo !== 0)
+
 async function nocoGet(tableId, params = "") {
   const all = []
   let offset = 0
@@ -127,11 +130,15 @@ async function nocoGet(tableId, params = "") {
       `${NOCO_URL}/api/v2/tables/${tableId}/records?limit=200&offset=${offset}${params}`,
       { headers: { "xc-token": NOCO_TOKEN } }
     )
-    if (!res.ok) throw new Error(`NocoDB error ${res.status}`)
+    if (!res.ok) {
+      const detail = await res.text().catch(() => "")
+      console.error(`NocoDB GET ${tableId} ${res.status} params=${params} offset=${offset}: ${detail.slice(0, 500)}`)
+      throw new Error(`NocoDB error ${res.status}`)
+    }
     const data = await res.json()
     const chunk = data.list ?? []
     all.push(...chunk)
-    if (chunk.length < 200) break
+    if (chunk.length < 200 || data.pageInfo?.isLastPage) break
     offset += 200
   }
   return all
@@ -233,7 +240,7 @@ const pesos = (n) => "$" + Number(n ?? 0).toLocaleString("es-MX", { minimumFract
 async function buildContexto(quien) {
   try {
     const [prods, stocks, ventas, pedCli, pedMer, equipo] = await Promise.all([
-      nocoGet(T.productos, "&where=(Activo,neq,false)"),
+      nocoGet(T.productos).then(soloActivos),
       nocoGet(T.stock),
       nocoGet(T.ventas, "&sort=-Fecha&limit=60"),
       nocoGet(T.pedidosClientes, "&sort=-Fecha&limit=10"),
@@ -948,7 +955,7 @@ const urlImagen = (p) => {
 app.get("/api/catalogo", async (req, res) => {
   try {
     const [prods, stocks] = await Promise.all([
-      nocoGet(T.productos, "&where=(Activo,neq,false)"),
+      nocoGet(T.productos).then(soloActivos),
       nocoGet(T.stock),
     ])
     const stockMap = Object.fromEntries(stocks.map((s) => [s.Producto_Codigo, s]))
