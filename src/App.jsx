@@ -1,6 +1,7 @@
 import { useState, useEffect, useLayoutEffect, useRef, useCallback } from "react"
 import { SUCURSALES } from "./data"
 import Icon from "./components/Icon"
+import RelojHeader from "./components/RelojHeader"
 import Toast from "./components/Toast"
 import ErrorBoundary from "./components/ErrorBoundary"
 import Login from "./pages/Login"
@@ -576,6 +577,8 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
             </div>
           )}
         </div>
+
+        <RelojHeader />
 
         <div className="header-actions" style={{ position: "relative" }}>
           <button className="header-icon-btn" onClick={() => window.location.reload()} title="Recargar página">
