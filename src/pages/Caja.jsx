@@ -27,10 +27,15 @@ function RelativeTime({ fecha }) {
   // Un guion y no nada: en la tarjeta del teléfono, una etiqueta "Hora" sin
   // nada al lado parece que la pantalla se rompió.
   if (!fecha) return <span className="muted">—</span>
-  const diff = Math.round((Date.now() - new Date(fecha)) / 60000)
+  // NocoDB manda "2026-12-21 14:05:00+00:00": con el espacio, Safari en iPhone
+  // no la entiende y salía "Hace NaN h". Con la "T" la leen todos.
+  const ms = Date.parse(String(fecha).replace(" ", "T"))
+  if (!ms) return <span className="muted">—</span>
+  const diff = Math.max(0, Math.round((Date.now() - ms) / 60000))
   if (diff < 1)  return <span>Ahora</span>
   if (diff < 60) return <span>Hace {diff} min</span>
-  return <span>Hace {Math.round(diff / 60)} h</span>
+  if (diff < 1440) return <span>Hace {Math.floor(diff / 60)} h</span>
+  return <span>Hace {Math.floor(diff / 1440)} d</span>
 }
 
 // ── Wizard de cobro (overlay pantalla completa) ─────────
@@ -854,7 +859,7 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
                                 <td className="td-titulo" data-label="Cliente">{n.Cliente}</td>
                                 <td data-label="Sucursal"><span className="badge badge-neutral">{nombreSucursal(n.Sucursal)}</span></td>
                                 <td className="tnum" data-label="Folio" style={{ fontWeight: 700 }}>{n.Folio}</td>
-                                <td className="muted" data-label="Hora" style={{ fontSize: 12 }}><RelativeTime fecha={n.CreatedAt} /></td>
+                                <td className="muted" data-label="Hora" style={{ fontSize: 12 }}><RelativeTime fecha={n.UpdatedAt ?? n.CreatedAt} /></td>
                                 <td data-label="Vendedor">{n.Vendedor || "—"}</td>
                                 <td className="muted" data-label="Items">{its.length} prod.</td>
                                 <td className="num td-importe" data-label="Total"><strong>{fmtMoney(n.Total ?? 0)}</strong></td>

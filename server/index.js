@@ -122,12 +122,18 @@ const T = {
 // Activo se filtra en JS: NocoDB responde 422 a "(Activo,neq,false)" sobre campos Checkbox
 const soloActivos = (rows) => rows.filter((p) => p.Activo !== false && p.Activo !== 0)
 
+// nocoGet pagina solo. Un "&limit=N" en params es el tope total de filas: antes
+// se mandaba junto con el limit=200 de la paginación y NocoDB recibía dos
+// "limit" en la misma URL, así que el tope y la paginación quedaban al azar.
 async function nocoGet(tableId, params = "") {
   const all = []
   let offset = 0
-  while (true) {
+  const m = /&limit=(\d+)/.exec(params)
+  const tope = m ? parseInt(m[1], 10) : Infinity
+  if (m) params = params.replace(m[0], "")
+  while (all.length < tope) {
     const res = await fetch(
-      `${NOCO_URL}/api/v2/tables/${tableId}/records?limit=200&offset=${offset}${params}`,
+      `${NOCO_URL}/api/v2/tables/${tableId}/records?limit=${Math.min(200, tope - all.length)}&offset=${offset}${params}`,
       { headers: { "xc-token": NOCO_TOKEN } }
     )
     if (!res.ok) {
@@ -139,9 +145,9 @@ async function nocoGet(tableId, params = "") {
     const chunk = data.list ?? []
     all.push(...chunk)
     if (chunk.length < 200 || data.pageInfo?.isLastPage) break
-    offset += 200
+    offset += chunk.length
   }
-  return all
+  return all.slice(0, tope)
 }
 
 async function nocoPost(tableId, body) {
@@ -1891,10 +1897,11 @@ app.get("/api/stock-comprometido", async (req, res) => {
   const { sucursal, excluir } = req.query
   try {
     const [borradores, enCaja] = await Promise.all([
-      nocoGet(T.ventas, "&where=(EstadoNota,eq,borrador)&limit=500"),
-      nocoGet(T.ventas, "&where=(EstadoNota,eq,en_caja)&limit=500"),
+      nocoGet(T.ventas, "&where=(EstadoNota,eq,borrador)"),
+      nocoGet(T.ventas, "&where=(EstadoNota,eq,en_caja)"),
     ])
     const corte  = Date.now() - MINUTOS_BORRADOR_VIVO * 60000
+    const hoy    = fechaNegocio()
     const porSku = {}
 
     for (const n of [...borradores, ...enCaja]) {
@@ -1903,12 +1910,21 @@ app.get("/api/stock-comprometido", async (req, res) => {
       if (n.EstadoNota === "borrador") {
         const tocado = Date.parse(n.UpdatedAt ?? n.CreatedAt ?? "")
         if (!tocado || tocado < corte) continue
+      } else {
+        // Una nota que se quedó en caja de un día anterior (nadie la cobró ni
+        // la canceló) apartaba su mercancía para siempre: Inventarios mostraba
+        // existencia y Ventas "Sin stock". Solo aparta lo que está en caja hoy;
+        // al cobrarla, faltantesDe() vuelve a revisar que alcance.
+        const dia = String(n.Fecha ?? "").slice(0, 10)
+        if (dia && dia < hoy) continue
       }
       let items = []
       try { items = JSON.parse(n.Items_JSON || "[]") } catch {}
       for (const it of items) {
         if (!it || it.tipo === "descuento" || !it.sku) continue
-        const base = (Number(it.qty) || 0) * (Number(it.factor) || 1)
+        // Mismo factor que usa descontarNiveles() al cobrar, para que lo
+        // apartado y lo que se descuenta estén en la misma unidad.
+        const base = (Number(it.qty) || 0) * (Number(it.factor ?? it.piezasPorUnidad) || 1)
         if (base > 0) porSku[it.sku] = (porSku[it.sku] ?? 0) + base
       }
     }

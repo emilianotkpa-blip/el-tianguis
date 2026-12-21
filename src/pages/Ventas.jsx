@@ -335,7 +335,10 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
 
   // Lo que queda: el stock de la sucursal menos lo que ya está apartado en
   // notas de otros vendedores que aún no se cobran.
-  const disponibleDe = (p) => (p.stock?.[suc] ?? 0) - (comprometido[p.sku] ?? 0)
+  // Nunca baja de 0: si lo apartado supera la existencia (notas viejas en caja,
+  // o la misma pieza en varias notas) la resta daba "-400" en la tarjeta, que
+  // no es inventario sino apartado. El negativo real se avisa aparte.
+  const disponibleDe = (p) => Math.max(0, (p.stock?.[suc] ?? 0) - (comprometido[p.sku] ?? 0))
 
   const handleProductoClick = (p) => {
     const pres    = (p.presentaciones || [])
@@ -343,7 +346,9 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
 
     if (pres.length === 0) {
       // Sin presentaciones no hay nada que consultar: o se agrega o se avisa
-      if (agotado) return addToast({ kind: "warn", msg: `Sin existencia: ${p.name} en ${suc}` })
+      if (agotado) return addToast({ kind: "warn", msg: (p.stock?.[suc] ?? 0) > 0
+        ? `${p.name}: la existencia está apartada en notas sin cobrar (revisa Caja)`
+        : `Sin existencia: ${p.name} en ${suc}` })
       addToCartWithPres(p, null)
       return
     }
@@ -923,7 +928,11 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                     {pres.length > 1 && <div className="stock-low" style={{ color: "var(--text-muted)", fontSize: 10 }}>Toca para elegir presentación</div>}
                     {!p.facturable && <div className="stock-low" style={{ color: "var(--text-muted)" }}>Sin factura</div>}
                     {low && <div className="stock-low">⚠ Stock bajo</div>}
-                    {out && <div className="stock-out">● Sin stock</div>}
+                    {out && ((p.stock?.[suc] ?? 0) > 0
+                      ? <div className="stock-out" title="Hay existencia, pero está apartada en notas sin cobrar">● Apartado en otras notas</div>
+                      : (p.stock?.[suc] ?? 0) < 0
+                        ? <div className="stock-out" title="Se cobró más de lo que había registrado: hay que hacer un ajuste de inventario">● Inventario en negativo ({fmtBase(p.stock[suc], p.unidadBase)})</div>
+                        : <div className="stock-out">● Sin stock</div>)}
                   </button>
                 )
               })}
