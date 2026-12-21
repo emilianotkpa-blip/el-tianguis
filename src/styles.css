@@ -4604,3 +4604,7 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .precio-editando .precio-ok { background: var(--ok); border-color: var(--ok); color: #fff; }
 .precio-editando button:disabled { opacity: .5; cursor: default; }
 .product-tile .tile-nube { position: absolute; top: 8px; right: 9px; }
+
+.precio-editable.solo-lectura { cursor: default; }
+.precio-editable.solo-lectura:hover { border-color: transparent; color: var(--text-muted); }
+.eq-candado.permitido { background: var(--ok-bg); color: var(--ok); }

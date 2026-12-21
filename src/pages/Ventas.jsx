@@ -7,8 +7,9 @@ import PresPicker, { AbrirCajaModal, CartItemPreciosModal } from "../components/
 import { TilesSkeleton } from "../components/Skeleton"
 import Select from "../components/Select"
 import { SUCURSALES, TIPOS_CONFIG } from "../data"
-import { getCatalogo, postNota, crearBorrador, confirmarNota, cancelarBorrador, getClientes, postAbrirCaja, printFolio, getPromos, guardarItemsBorrador, getStockComprometido, actualizarPrecio } from "../api"
+import { getCatalogo, postNota, crearBorrador, confirmarNota, cancelarBorrador, getClientes, postAbrirCaja, printFolio, getPromos, guardarItemsBorrador, getStockComprometido, actualizarPrecio, getPerfil } from "../api"
 import PrecioEditable, { NubeActualizado } from "../components/PrecioEditable"
+import { puedeEditarPrecios } from "../../shared/roles"
 import { fmtMoney, fmtBase, todayISO, tipoLabel, precioMenudeo } from "../utils"
 import { evaluarPromos, sugerenciasPromos, describirRegla, simularRegla, soloProductos } from "../promos"
 import JsBarcode from "jsbarcode"
@@ -47,6 +48,18 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   const [borradorId, setBorradorId]     = useState(null)
   const creatingRef = useRef(false) // evita crear borrador duplicado
   const [productos, setProductos] = useState(preloadedCatalogo ?? [])
+
+  // ¿Puede cambiar precios? Se vuelve a preguntar al abrir Ventas: el permiso
+  // que dirección da desde Equipo se nota sin cerrar sesión. El servidor
+  // revisa lo mismo; esto solo decide si se muestra el lápiz.
+  const [editaPrecios, setEditaPrecios] = useState(() => puedeEditarPrecios(user))
+  useEffect(() => {
+    let vivo = true
+    getPerfil()
+      .then(p => { if (vivo && p?.gestionable) setEditaPrecios(puedeEditarPrecios(p)) })
+      .catch(() => {})
+    return () => { vivo = false }
+  }, [user?.email])
   const [clientes, setClientes]   = useState(preloadedClientes ?? [])
   const [loading, setLoading]     = useState(true)
   const [search, setSearch]       = useState("")
@@ -1056,7 +1069,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                           <input type="number" min="1" value={it.qty} onChange={e => setQty(it.key, parseInt(e.target.value) || 0)} />
                           <button onClick={() => incrementQty(it.key)}>+</button>
                         </div>
-                        <PrecioEditable precio={it.precio} marca={marcaDe(it)} onGuardar={n => guardarPrecio(it, n)} />
+                        <PrecioEditable precio={it.precio} marca={marcaDe(it)} editable={editaPrecios} onGuardar={n => guardarPrecio(it, n)} />
                       </div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>

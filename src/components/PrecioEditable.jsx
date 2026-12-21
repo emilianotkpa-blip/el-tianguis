@@ -32,7 +32,7 @@ export function NubeActualizado({ marca, size = 16 }) {
 
 // El precio de una línea de la nota: se toca y se corrige. Lo que se guarda es
 // el precio nuevo del catálogo, no un descuento de esta venta.
-export default function PrecioEditable({ precio, marca, onGuardar }) {
+export default function PrecioEditable({ precio, marca, onGuardar, editable = true }) {
   const [editando, setEditando] = useState(false)
   const [valor, setValor] = useState("")
   const [guardando, setGuardando] = useState(false)
@@ -57,6 +57,16 @@ export default function PrecioEditable({ precio, marca, onGuardar }) {
     } catch {
       // el aviso lo da quien guarda; el campo se queda abierto para reintentar
     } finally { setGuardando(false) }
+  }
+
+  // Sin permiso se ve el precio y la nube, pero no se puede tocar
+  if (!editable) {
+    return (
+      <span className="precio-editable solo-lectura">
+        <span className="price-line">{precio > 0 ? fmtMoney(precio) : "Sin precio"} c/u</span>
+        <NubeActualizado marca={marca} size={15} />
+      </span>
+    )
   }
 
   if (!editando) {

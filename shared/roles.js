@@ -18,11 +18,23 @@ export const NIVEL_ROL = {
 
 // Un rol que no esté en la lista cae al nivel más bajo a propósito: si alguien
 // se escribe mal en NocoDB, se queda sin ver de más, no al revés.
-export const nivelDe = (rol) => NIVEL_ROL[String(rol ?? "").toLowerCase().trim()] ?? 1
+// Si no está tal cual, se busca sin acentos: "Dirección" caía al nivel 1
+// porque la lista dice "direccion".
+const sinAcentos = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+export const nivelDe = (rol) => {
+  const r = String(rol ?? "").toLowerCase().trim()
+  return NIVEL_ROL[r] ?? NIVEL_ROL[sinAcentos(r)] ?? 1
+}
 export const puedeVer = (user, rolMin) => !rolMin || nivelDe(user?.rol) >= nivelDe(rolMin)
 
 // Admin es el único que puede mirar el sistema con los ojos de otra cuenta.
 export const esAdmin = (user) => nivelDe(user?.rol) >= NIVEL_ROL.admin
+
+// Cambiar precios del catálogo: gerencia y dirección por su nivel. A alguien
+// de nivel más bajo se lo puede dar dirección a mano desde Equipo
+// (editaPrecios), sin tener que subirle el rol.
+export const editaPreciosPorNivel = (user) => puedeVer(user, "gerente")
+export const puedeEditarPrecios   = (user) => editaPreciosPorNivel(user) || Boolean(user?.editaPrecios)
 
 // Dirección no trabaja "desde" una sucursal: ve el negocio completo. Entra sin
 // que se le pregunte nada y las listas le salen de las tres. Para OPERAR

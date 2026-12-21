@@ -8,7 +8,7 @@ import { ReadlineParser } from "@serialport/parser-readline"
 import { execFile } from "child_process"
 import { writeFileSync, unlinkSync } from "fs"
 import { tmpdir } from "os"
-import { nivelDe, NIVEL_ROL, depositoVisible, puedeOperarEn, normalizaSucursal } from "../shared/roles.js"
+import { nivelDe, NIVEL_ROL, depositoVisible, puedeOperarEn, normalizaSucursal, puedeEditarPrecios } from "../shared/roles.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -432,6 +432,8 @@ const usuarioPublico = (fila, email) => ({
   sucursalDefault: fila?.Sucursal ?? "",
   // Candado: aunque su nivel le dejaría elegir, trabaja siempre en la suya
   sucursalFija: fila?.SucursalFija === true || fila?.SucursalFija === 1,
+  // Permiso de cambiar precios dado a mano por dirección (además del nivel)
+  editaPrecios: fila?.EditaPrecios === true || fila?.EditaPrecios === 1,
 })
 
 // Una entrega la firma quien la recibe, que no es necesariamente quien tiene
@@ -493,6 +495,7 @@ async function quienEs(token) {
     rol: (fila?.Rol ?? "vendedor").toLowerCase(),
     sucursal: fila?.Sucursal ?? "",
     sucursalFija: fila?.SucursalFija === true || fila?.SucursalFija === 1,
+    editaPrecios: fila?.EditaPrecios === true || fila?.EditaPrecios === 1,
     hasta: Date.now() + MS_RECORDAR,
   }
   if (sesiones.size > 500) sesiones.clear()
@@ -1059,30 +1062,38 @@ app.patch("/api/catalogo/:id", async (req, res) => {
 
 // ── Precio actualizado desde Ventas ────────────────────
 // Los precios del catálogo están viejos y se van corrigiendo conforme se
-// vende: el vendedor cambia el precio en la nota y queda como precio nuevo del
+// vende: quien tiene permiso (gerencia, dirección o a quien dirección se lo
+// dé desde Equipo) cambia el precio en la nota y queda como precio nuevo del
 // catálogo. Cada cambio deja marca en PreciosActualizados (JSON por
 // presentación: cuándo, quién y cuánto costaba antes), que es lo que pinta la
 // nubecita de "actualizado" y deja ver quién movió qué.
 const COL_PRECIOS_ACT = "PreciosActualizados"
-let colPreciosLista = null   // null = sin revisar · true = existe · false = no se pudo crear
 
-async function asegurarColPrecios() {
-  if (colPreciosLista !== null) return colPreciosLista
+// Columnas que esta versión necesita y que una base vieja puede no tener: se
+// crean la primera vez que hacen falta. Se recuerda el resultado por columna
+// (true = existe · false = no se pudo crear) para no preguntar cada vez.
+const columnasListas = new Map()
+async function asegurarColumna(tabla, titulo, uidt) {
+  const llave = `${tabla}:${titulo}`
+  if (columnasListas.has(llave)) return columnasListas.get(llave)
+  let ok = false
   try {
-    const meta = await (await fetch(`${NOCO_URL}/api/v2/meta/tables/${T.productos}`, { headers: { "xc-token": NOCO_TOKEN } })).json()
-    if ((meta.columns ?? []).some(c => c.title === COL_PRECIOS_ACT)) return (colPreciosLista = true)
-    const r = await fetch(`${NOCO_URL}/api/v2/meta/tables/${T.productos}/columns`, {
-      method: "POST",
-      headers: { "xc-token": NOCO_TOKEN, "Content-Type": "application/json" },
-      body: JSON.stringify({ title: COL_PRECIOS_ACT, column_name: COL_PRECIOS_ACT, uidt: "LongText" }),
-    })
-    if (!r.ok) console.warn(`No se pudo crear la columna ${COL_PRECIOS_ACT}: ${r.status} ${await r.text()}`)
-    return (colPreciosLista = r.ok)
-  } catch (err) {
-    console.warn(`No se pudo revisar la columna ${COL_PRECIOS_ACT}: ${err.message}`)
-    return (colPreciosLista = false)
-  }
+    const meta = await (await fetch(`${NOCO_URL}/api/v2/meta/tables/${tabla}`, { headers: { "xc-token": NOCO_TOKEN } })).json()
+    if ((meta.columns ?? []).some(c => c.title === titulo)) ok = true
+    else {
+      const r = await fetch(`${NOCO_URL}/api/v2/meta/tables/${tabla}/columns`, {
+        method: "POST",
+        headers: { "xc-token": NOCO_TOKEN, "Content-Type": "application/json" },
+        body: JSON.stringify({ title: titulo, column_name: titulo, uidt }),
+      })
+      if (!r.ok) console.warn(`No se pudo crear la columna ${titulo}: ${r.status} ${await r.text()}`)
+      ok = r.ok
+    }
+  } catch (err) { console.warn(`No se pudo revisar la columna ${titulo}: ${err.message}`) }
+  columnasListas.set(llave, ok)
+  return ok
 }
+const asegurarColPrecios = () => asegurarColumna(T.productos, COL_PRECIOS_ACT, "LongText")
 
 // La llave de la marca: la presentación ("pza", "caja"…) o "base" si el
 // producto no tiene presentaciones; con "_may" si fue el precio de mayoreo.
@@ -1095,6 +1106,11 @@ app.patch("/api/catalogo/:id/precio", async (req, res) => {
   // "pieza" es lo que Ventas usa cuando el producto no tiene presentaciones
   const presId = req.body?.presId && req.body.presId !== "pieza" ? String(req.body.presId) : null
   if (!id) return res.status(400).json({ error: "Producto no válido" })
+  // Sin Supabase no hay usuario (login viejo, sin candados): se deja pasar como
+  // en el resto del panel.
+  if (req.usuario && !puedeEditarPrecios(req.usuario)) {
+    return res.status(403).json({ error: "Tu cuenta no tiene permiso para cambiar precios. Pídeselo a dirección." })
+  }
   if (!(precio > 0)) return res.status(400).json({ error: "El precio tiene que ser mayor a 0" })
   try {
     const [p] = await nocoGet(T.productos, `&where=(Id,eq,${id})`)
@@ -1135,7 +1151,7 @@ app.patch("/api/catalogo/:id/precio", async (req, res) => {
       try { await nocoPatch(T.productos, { ...update, [COL_PRECIOS_ACT]: JSON.stringify(marcas) }) }
       catch (err) {
         console.warn(`Precio sin marca (${err.message})`)
-        colPreciosLista = null
+        columnasListas.delete(`${T.productos}:${COL_PRECIOS_ACT}`)
         conMarca = false
       }
     }
@@ -1490,6 +1506,7 @@ app.get("/api/equipo", exigeNivel("directivo"), async (req, res) => {
       id: u.Id, nombre: u.Nombre ?? "", correo: u.Gmail ?? "",
       rol: u.Rol ?? "", puesto: u.Puesto ?? "", sucursal: u.Sucursal ?? "",
       sucursalFija: u.SucursalFija === true || u.SucursalFija === 1,
+      editaPrecios: u.EditaPrecios === true || u.EditaPrecios === 1,
       activo: u.Activo !== false && u.Activo !== 0,
     })))
   } catch (err) { res.status(500).json({ error: err.message }) }
@@ -1561,6 +1578,12 @@ app.patch("/api/equipo/:id", exigeNivel("directivo"), async (req, res) => {
     campos.Sucursal = suc
   }
   if (req.body?.sucursalFija !== undefined) campos.SucursalFija = req.body.sucursalFija === true
+  if (req.body?.editaPrecios !== undefined) {
+    if (!(await asegurarColumna(T.equipo, "EditaPrecios", "Checkbox"))) {
+      return res.status(500).json({ error: "No se pudo preparar el permiso de precios en NocoDB (falta la columna EditaPrecios)" })
+    }
+    campos.EditaPrecios = req.body.editaPrecios === true
+  }
 
   // Un candado sin sucursal deja a esa persona sin poder entrar: o se fija a
   // una sucursal concreta, o no se fija.

@@ -3,7 +3,7 @@ import Icon from "../components/Icon"
 import Select from "../components/Select"
 import { getEquipo, editarEquipo } from "../api"
 import { SUCURSALES } from "../data"
-import { nivelDe, puedeElegirSucursal, necesitaSucursalAsignada } from "../../shared/roles"
+import { nivelDe, puedeElegirSucursal, necesitaSucursalAsignada, editaPreciosPorNivel } from "../../shared/roles"
 
 // Dirección asigna aquí dónde trabaja cada quien. El rol no se toca desde el
 // panel a propósito: desde aquí cualquiera con nivel de dirección podría
@@ -59,6 +59,15 @@ export default function EquipoPage({ addToast }) {
         : `${p.nombre} queda fijo en ${SUCURSALES.find(s => s.id === p.sucursal)?.name}`)
   }
 
+  // Gerencia y dirección cambian precios por su nivel; a los demás dirección
+  // les da (o les quita) el permiso aquí, sin tocarles el rol.
+  const cambiarPrecios = (p) => {
+    guardar(p, { editaPrecios: !p.editaPrecios },
+      p.editaPrecios
+        ? `${p.nombre} ya no puede cambiar precios`
+        : `${p.nombre} ahora puede cambiar precios en Ventas`)
+  }
+
   return (
     <div className="page">
       <div className="page-header">
@@ -76,13 +85,13 @@ export default function EquipoPage({ addToast }) {
           <table className="table tarjetas-movil tabla-equipo">
             <thead>
               <tr>
-                <th>Nombre</th><th>Rol</th><th>Sucursal</th><th style={{ width: 150 }}>¿Puede cambiarla?</th>
+                <th>Nombre</th><th>Rol</th><th>Sucursal</th><th style={{ width: 150 }}>¿Puede cambiarla?</th><th style={{ width: 160 }}>¿Cambia precios?</th>
               </tr>
             </thead>
             <tbody>
-              {loading && <tr><td colSpan={4} className="muted" style={{ padding: 20 }}>Cargando…</td></tr>}
+              {loading && <tr><td colSpan={5} className="muted" style={{ padding: 20 }}>Cargando…</td></tr>}
               {!loading && gente.length === 0 && (
-                <tr><td colSpan={4} className="muted" style={{ padding: 20 }}>No hay nadie dado de alta.</td></tr>
+                <tr><td colSpan={5} className="muted" style={{ padding: 20 }}>No hay nadie dado de alta.</td></tr>
               )}
               {gente.map(p => {
                 const nivel = nivelDe(p.rol)
@@ -142,6 +151,23 @@ export default function EquipoPage({ addToast }) {
                         </button>
                       )}
                     </td>
+                    <td data-label="¿Cambia precios?">
+                      {editaPreciosPorNivel({ rol: p.rol }) ? (
+                        <span className="eq-fijo"><Icon name="check" size={12} /> Sí, por su nivel</span>
+                      ) : (
+                        <button
+                          className={"eq-candado" + (p.editaPrecios ? " permitido" : "")}
+                          onClick={() => cambiarPrecios(p)}
+                          disabled={guardando === p.id}
+                          title={p.editaPrecios
+                            ? "Quitarle el permiso de cambiar precios"
+                            : "Darle permiso de cambiar precios desde Ventas"}
+                        >
+                          <Icon name={p.editaPrecios ? "check" : "lock"} size={12} />
+                          {p.editaPrecios ? "Sí, con permiso" : "No · dar permiso"}
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 )
               })}
@@ -155,7 +181,8 @@ export default function EquipoPage({ addToast }) {
         la que le aparece marcada. Si alguien va a estar siempre en la misma, ciérrale el candado y
         dejará de poder cambiarla — se abre cuando haga falta moverlo. De nivel 2 para abajo la
         sucursal siempre la asigna dirección, y sin ella no pueden entrar al panel. El rol se cambia
-        en NocoDB, no desde aquí.
+        en NocoDB, no desde aquí. Los precios los cambian gerencia y dirección; a alguien más se le
+        puede dar el permiso en la última columna, sin subirle el rol, y quitárselo cuando ya no haga falta.
       </p>
     </div>
   )
