@@ -79,6 +79,14 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
   // y se decide aquí. El inventario puede estar desfasado del anaquel, y
   // plantar la venta con el cliente enfrente es peor que el faltante.
   const [faltantes, setFaltantes] = useState(null)
+  const montoRef = useRef(null)
+
+  const imprimirNota = () => {
+    document.body.classList.add("print-nota")
+    window.print()
+    document.body.classList.remove("print-nota")
+    setNotaImpresa(true)
+  }
 
   const ejecutarCobro = async (forzar = false) => {
     setSaving(true)
@@ -103,6 +111,34 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
       setSaving(false)
     }
   }
+
+  // ── Enter avanza el cobro, igual que en Ventas ─────────
+  // Revisar → forma de pago → verificar → cobrar → imprimir → volver a Caja.
+  // En "forma de pago" el Enter sí vale dentro del monto: es donde el cajero
+  // acaba de escribir lo que le dieron.
+  const avanzar = () => {
+    if (saving || faltantes) return
+    if (step === 0) return setStep(1)
+    if (step === 1) { if (puedeAvanzarPago) setStep(2); return }
+    if (step === 2) return ejecutarCobro()
+    if (step === 3 && cobradaLocal) return notaImpresa ? onExito() : imprimirNota()
+  }
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== "Enter" || e.repeat) return
+      const t = e.target, tag = t?.tagName
+      if (tag === "BUTTON" || tag === "SELECT" || tag === "TEXTAREA") return
+      if (t?.closest?.(".select-wrap") || document.querySelector(".select-menu")) return
+      if (tag === "INPUT" && step !== 1) return
+      e.preventDefault()
+      avanzar()
+    }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  })
+  // Al llegar a la forma de pago, el cursor queda en el monto y seleccionado:
+  // se teclea lo que dio el cliente y Enter.
+  useEffect(() => { if (step === 1) setTimeout(() => montoRef.current?.select(), 50) }, [step])
 
   const notaImpresaProps = cobradaLocal ? {
     folio: nota.Folio, fecha: nota.Fecha ?? todayISO(), hora: cobradaLocal.hora,
@@ -201,7 +237,7 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
                           ariaLabel="Forma de pago"
                           options={METODOS.map(m => ({ value: m, label: m }))}
                         />
-                        <input type="number" step="0.01" value={p.monto}
+                        <input type="number" step="0.01" value={p.monto} ref={i === 0 ? montoRef : undefined}
                           onChange={e => setPagoField(i, "monto", e.target.value)}
                           style={{ width: 130, textAlign: "right" }} />
                         {pagos.length > 1 && (
@@ -317,12 +353,7 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
                   )}
                   <div style={{ display: "flex", gap: 10, justifyContent: "center" }}>
                     {!notaImpresa ? (
-                      <button className="btn btn-wine" onClick={() => {
-                        document.body.classList.add("print-nota")
-                        window.print()
-                        document.body.classList.remove("print-nota")
-                        setNotaImpresa(true)
-                      }}><Icon name="print" size={13} /> Imprimir nota</button>
+                      <button className="btn btn-wine" onClick={imprimirNota}><Icon name="print" size={13} /> Imprimir nota</button>
                     ) : (
                       <button className="btn btn-wine" onClick={onExito}>
                         <Icon name="chevronLeft" size={13} /> Volver a Caja
@@ -488,6 +519,24 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
   }, [vista, wizardNota, previewNota, editando])
+
+  // Nota encontrada: Enter = "Sí, cobrar esta nota", Esc = cancelar. El
+  // Enter del lector que la buscó ya pasó (e.repeat / se suelta antes).
+  useEffect(() => {
+    if (!previewNota || wizardNota) return
+    const onKey = (e) => {
+      if (e.repeat) return
+      if (e.key === "Escape") { setPreviewNota(null); return }
+      if (e.key !== "Enter" || e.target?.tagName === "BUTTON") return
+      e.preventDefault()
+      if (sinSucursal) return
+      setWizardNota(previewNota); setPreviewNota(null)
+    }
+    // Se escucha a partir del siguiente instante para no tomar el mismo
+    // Enter con el que se buscó el folio.
+    const t = setTimeout(() => document.addEventListener("keydown", onKey), 150)
+    return () => { clearTimeout(t); document.removeEventListener("keydown", onKey) }
+  }, [previewNota, wizardNota, sinSucursal])
 
   const buscarPorFolio = async () => {
     // El lector puede agregar espacios o mandar "/" en lugar del guion.
