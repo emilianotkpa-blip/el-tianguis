@@ -25,7 +25,7 @@ import BásculaPage from "./pages/Balanza"
 import { getStats, getAlertas, getCatalogo, getClientes, getPrinters, printFolio } from "./api"
 import logoUrl from "./assets/logo.jpeg"
 import LogoAnimado from "./components/LogoAnimado"
-import { HOJAS, hojaGuardada, aplicarHoja } from "./impresion"
+import { HOJAS, hojaGuardada, aplicarHoja, descargarAccesoCaja } from "./impresion"
 import { puedeVer, esAdmin, puedeElegirSucursal, entraSinElegirSucursal, puedeCambiarSucursal, sucursalParaOperar, TODAS, esTodas } from "../shared/roles"
 import ElegirSucursal from "./components/ElegirSucursal"
 import { coincide } from "./buscar"
@@ -839,6 +839,20 @@ function SettingsModal({ onClose, addToast }) {
                 <strong style={{ color: "var(--text)" }}>Este panel no corre en esta computadora</strong>, sino en el
                 servidor, así que no alcanza a ver tus impresoras. Tu impresora sí sirve: al imprimir una nota o un
                 folio se abre el cuadro de Windows y ahí la eliges.
+                <div style={{ marginTop: 12, paddingTop: 12, borderTop: "1px solid var(--border)" }}>
+                  <strong style={{ color: "var(--text)" }}>Imprimir directo, sin el cuadro (computadora de caja)</strong>
+                  <ol style={{ margin: "6px 0 10px", paddingLeft: 18 }}>
+                    <li>En Windows, pon la impresora de tickets como <strong>predeterminada</strong> (Configuración › Impresoras).</li>
+                    <li>Descarga el acceso de caja y guárdalo en el escritorio.</li>
+                    <li>Abre el panel siempre desde ese acceso. La primera vez pide iniciar sesión.</li>
+                  </ol>
+                  Desde ahí las notas y folios salen directo. Para probar con el cuadro, abre el panel normal.
+                  <div style={{ marginTop: 10 }}>
+                    <button className="btn btn-default btn-sm" onClick={() => { descargarAccesoCaja(); addToast({ kind: "ok", msg: "Guarda el archivo en el escritorio y abre el panel desde ahí" }) }}>
+                      <Icon name="download" size={13} /> Descargar acceso de caja
+                    </button>
+                  </div>
+                </div>
               </>
             ) : motivo === "error" ? (
               <>Windows no devolvió la lista de impresoras. Se imprime igual con el cuadro de Windows al mandar una nota.</>

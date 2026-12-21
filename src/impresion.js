@@ -7,7 +7,9 @@ export const HOJAS = {
     nombre: "Rollo de 5.5 cm",
     detalle: "Ticket térmico, una nota debajo de la otra",
     // auto de alto: el rollo corta donde termina el contenido
-    pagina: "@page { size: 55mm auto; margin: 2mm 2mm 6mm; }",
+    // Un rollo de 58 mm imprime 48 mm. Con más ancho, Windows encoge la
+    // página para que quepa y la letra sale chica y borrosa.
+    pagina: "@page { size: 58mm auto; margin: 0 5mm 6mm; }",
   },
   carta: {
     valor: "carta",
@@ -38,4 +40,29 @@ export function aplicarHoja(hoja) {
   }
   etiqueta.textContent = HOJAS[elegida].pagina
   return elegida
+}
+
+// Imprimir sin el cuadro de Windows. Una página web no puede saltarse ese
+// cuadro por sí sola; Edge sí, si se abre con --kiosk-printing: manda todo
+// directo a la impresora PREDETERMINADA de Windows. Este archivo abre el panel
+// así, en una ventana aparte (perfil propio, para que la opción aplique aunque
+// Edge ya esté abierto con otras pestañas).
+export function descargarAccesoCaja() {
+  const url = `${window.location.origin}/`
+  const bat = [
+    "@echo off",
+    "rem El Tianguis - modo caja: imprime directo en la impresora predeterminada, sin cuadro.",
+    'set "PERFIL=%LOCALAPPDATA%\\ElTianguisCaja"',
+    'set "EDGE=%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe"',
+    'if not exist "%EDGE%" set "EDGE=%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"',
+    `start "" "%EDGE%" --user-data-dir="%PERFIL%" --kiosk-printing --app=${url}`,
+    "",
+  ].join("\r\n")
+  const a = document.createElement("a")
+  a.href = URL.createObjectURL(new Blob([bat], { type: "application/octet-stream" }))
+  a.download = "El Tianguis - Caja.bat"
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000)
 }

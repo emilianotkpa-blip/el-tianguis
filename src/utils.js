@@ -38,8 +38,12 @@ export function tipoLabel(tipoId, TIPOS_CONFIG) {
 export function precioMenudeo(producto, factor) {
   const f = Number(factor) || 1
   const pres = (producto?.presentaciones ?? [])
-    .filter(x => x.activo !== false && Number(x.precio) > 0)
-    .map(x => Number(x.precio) / (Number(x.factor) || 1))
+    // Solo presentaciones con piezas (o gramos) capturadas y más chicas que lo
+    // que se vendió. "Al detalle" de las bolsas no trae factor (es precio por
+    // kilo en báscula): tomarla como 1 gramo daba $104 el gramo y el ticket
+    // decía que un 1/4 kg de $26 "valía" $26,000.
+    .filter(x => x.activo !== false && Number(x.precio) > 0 && Number(x.factor) > 0 && Number(x.factor) <= f)
+    .map(x => Number(x.precio) / Number(x.factor))
   if (!pres.length) return null
   return Math.max(...pres) * f
 }

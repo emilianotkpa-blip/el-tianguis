@@ -16,7 +16,10 @@ export default function NotaImpresa({ folio, fecha, hora, cliente, vendedor, suc
   const ahorroVolumen = (items ?? []).reduce((s, it) => {
     const ref = Number(it.precioRef) || 0
     const pagado = Number(it.precio) || 0
-    return s + (ref > pagado ? (ref - pagado) * (Number(it.qty) || 1) : 0)
+    // Un ahorro por volumen de más de la mitad no existe en el mostrador: es un
+    // precio de referencia mal calculado (notas guardadas antes del arreglo).
+    if (!(ref > pagado) || ref > pagado * 2) return s
+    return s + (ref - pagado) * (Number(it.qty) || 1)
   }, 0)
   // Venta rápida no precalcula descTotal, así que se suma de las líneas.
   const descuentoTotal = Number(totals?.descTotal)
