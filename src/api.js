@@ -86,6 +86,9 @@ export const getNextCodigo      = ()       => apiFetch("/api/catalogo/next-codig
 export const patchProducto      = (id, b)  => apiFetch(`/api/catalogo/${id}`, patch(b))
 // Corrige el precio desde Ventas y deja la marca de "actualizado"
 export const actualizarPrecio   = (id, b)  => apiFetch(`/api/catalogo/${id}/precio`, patch(b))
+// Productos vendidos sin código, pendientes de darse de alta
+export const getProductosPendientes = ()  => apiFetch("/api/productos-pendientes")
+export const resolverPendiente      = (b) => apiFetch("/api/productos-pendientes/resolver", json(b))
 export const postProducto       = (b)      => apiFetch("/api/catalogo", json(b))
 export const deleteProducto     = (id)     => apiFetch(`/api/catalogo/${id}`, { method: "DELETE" })
 // La foto viaja ya reducida en el navegador (ver CampoImagen)

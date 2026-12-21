@@ -1,7 +1,7 @@
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import Icon from "../components/Icon"
 import Modal from "../components/Modal"
-import { getCatalogo, patchProducto, postProducto, getNextCodigo, deleteProducto, subirImagenProducto } from "../api"
+import { getCatalogo, patchProducto, postProducto, getNextCodigo, deleteProducto, subirImagenProducto, getProductosPendientes, resolverPendiente } from "../api"
 import { fmtMoney, fmtNum, fmtBase, exportCSV, tipoLabel } from "../utils"
 import { TIPOS_CONFIG, TIPOS_LISTA, SUCURSALES } from "../data"
 import { TableSkeleton } from "../components/Skeleton"
@@ -44,6 +44,12 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
   // Un producto nuevo no tiene dónde colgar la foto hasta crearse
   const [imagenPendiente, setImagenPendiente] = useState(null)
   const [form, setForm]           = useState(emptyForm)
+  // Vendidos sin código que esperan darse de alta (ver Ventas › Sin código)
+  const [pendientes, setPendientes] = useState([])
+  const [verPendientes, setVerPendientes] = useState(true)
+  const [registrando, setRegistrando] = useState(null)   // pendiente que se está dando de alta
+  const registrandoRef = useRef(null)
+  useEffect(() => { registrandoRef.current = registrando }, [registrando])
   const [presentaciones, setPresentaciones] = useState([])
   const [saving, setSaving]       = useState(false)
   const [inline, setInline]       = useState(null)
@@ -113,10 +119,11 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
     setPresentaciones([])
     try {
       const { next } = await getNextCodigo()
-      setForm(f => ({ ...f, sku: String(next).padStart(4, "0") }))
+      const sku = String(next).padStart(4, "0")
+      setForm(f => ({ ...f, sku, codigoBarras: f.codigoBarras || (registrandoRef.current ? sku : "") }))
     } catch {}
   }
-  const closeModal = () => { setEditing(null); setShowNew(false); setInvAbierto(false); setImagenPendiente(null) }
+  const closeModal = () => { setEditing(null); setShowNew(false); setInvAbierto(false); setImagenPendiente(null); setRegistrando(null) }
 
   const [confirmDel, setConfirmDel] = useState(null)
   const [deleting, setDeleting]     = useState(false)
@@ -141,6 +148,26 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
     finally { setLoading(false) }
   }
   useEffect(() => { cargar() }, [])
+
+  // Solo gerencia y dirección la ven: el servidor responde 403 a los demás y
+  // entonces simplemente no aparece la sección.
+  const cargarPendientes = () => getProductosPendientes().then(setPendientes).catch(() => setPendientes([]))
+  useEffect(() => { cargarPendientes() }, [])
+
+  const registrarPendiente = async (pend) => {
+    registrandoRef.current = pend
+    setRegistrando(pend)
+    await openNew()
+    setForm(f => ({ ...f, name: pend.nombre }))
+  }
+
+  const descartarPendiente = async (pend) => {
+    try {
+      await resolverPendiente({ clave: pend.clave, descartar: true })
+      addToast({ kind: "ok", msg: `"${pend.nombre}" quitado de pendientes` })
+      cargarPendientes()
+    } catch (err) { addToast({ kind: "err", msg: err.message }) }
+  }
 
   // Tras un movimiento de stock: refresca el catálogo y el producto abierto,
   // sin tocar el formulario para no perder lo que se esté capturando.
@@ -190,12 +217,20 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
   // ── Cambio de tipo ────────────────────────────────────
   const handleTipoChange = (nuevoTipo) => {
     const cfg = TIPOS_CONFIG[nuevoTipo]
+    const pend = registrandoRef.current
     setForm(f => ({
       ...f,
       tipo: nuevoTipo,
-      name: cfg ? (cfg.prefijo ? cfg.prefijo + " " : "") : f.name,
+      name: pend
+        ? (cfg?.prefijo && !pend.nombre.startsWith(cfg.prefijo) ? `${cfg.prefijo} ${pend.nombre}` : pend.nombre)
+        : cfg ? (cfg.prefijo ? cfg.prefijo + " " : "") : f.name,
     }))
-    setPresentaciones(cfg ? cfg.presentaciones.map(p => ({ ...p, precio: "" })) : [])
+    // Al registrar un pendiente, la pieza arranca con el precio al que se vendió
+    let puesto = false
+    setPresentaciones(cfg ? cfg.presentaciones.map(p => {
+      if (pend && !puesto && (p.nivel === "pieza" || Number(p.factor) === 1)) { puesto = true; return { ...p, precio: String(pend.ultimoPrecio) } }
+      return { ...p, precio: "" }
+    }) : [])
   }
 
   // ── Nombre con prefijo forzado ────────────────────────
@@ -324,6 +359,13 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
       if (editing) { await patchProducto(editing._id, payload) }
       else {
         const creado = await postProducto({ sku: form.sku, ...payload })
+        if (registrando) {
+          // Cierra el pendiente y arranca el inventario en 100 por sucursal
+          await resolverPendiente({ clave: registrando.clave, sku: form.sku, stockInicial: true })
+            .then(() => addToast({ kind: "ok", msg: `Registrado con código ${form.sku} · inventario inicial 100 por sucursal` }))
+            .catch(() => addToast({ kind: "warn", msg: "El producto se creó, pero no se pudo quitar de pendientes" }))
+          cargarPendientes()
+        }
         if (imagenPendiente && creado?.id) {
           // El producto ya existe aunque la foto falle: se avisa y no se pierde lo demás
           await subirImagenProducto(creado.id, imagenPendiente).catch(() =>
@@ -377,6 +419,44 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
           <button className="btn btn-wine btn-sm" onClick={openNew}><Icon name="plus" size={13} /> Nuevo producto</button>
         </div>
       </div>
+
+      {pendientes.length > 0 && (
+        <div className="card pendientes-registro" style={{ marginBottom: 16 }}>
+          <div className="card-body">
+            <button className="pend-titulo" onClick={() => setVerPendientes(v => !v)} aria-expanded={verPendientes}>
+              <Icon name="alert" size={15} />
+              <strong>Vendidos sin registrar</strong>
+              <span className="badge badge-neutral">{pendientes.length}</span>
+              <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
+                Se cobraron como “sin código” en Ventas. Regístralos para que tengan código e inventario.
+              </span>
+              <Icon name={verPendientes ? "chevronDown" : "chevronRight"} size={14} />
+            </button>
+            {verPendientes && (
+              <table className="table tarjetas-movil" style={{ marginTop: 10 }}>
+                <thead>
+                  <tr><th>Nombre</th><th className="num">Veces</th><th className="num">Cantidad</th><th className="num">Último precio</th><th>Última venta</th><th></th></tr>
+                </thead>
+                <tbody>
+                  {pendientes.map(p => (
+                    <tr key={p.clave}>
+                      <td data-label="Nombre" className="td-titulo">{p.nombre}</td>
+                      <td data-label="Veces" className="num">{p.veces}</td>
+                      <td data-label="Cantidad" className="num">{fmtNum(p.cantidad)}</td>
+                      <td data-label="Último precio" className="num">{fmtMoney(p.ultimoPrecio)}</td>
+                      <td data-label="Última venta" className="muted" title={p.folios.join(", ")}>{p.ultimaFecha?.slice(0, 10)} · {p.folios[p.folios.length - 1]}</td>
+                      <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                        <button className="btn btn-wine btn-sm" onClick={() => registrarPendiente(p)}><Icon name="plus" size={12} /> Registrar</button>
+                        <button className="btn btn-ghost btn-sm" onClick={() => descartarPendiente(p)} title="Fue algo de una sola vez: quitar de la lista">Descartar</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      )}
 
       <div className="card">
         <div className="card-body" style={{ paddingBottom: 0 }}>

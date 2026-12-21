@@ -183,6 +183,7 @@ async function nocoDelete(tableId, id) {
 // ── StockNiveles helper ───────────────────────────────
 // Dado un item de venta {sku, qty, nivel, factor}, descuenta StockNiveles y stock base
 async function descontarNiveles(item, campo) {
+  if (!parseInt(item?.sku, 10)) return   // producto sin código: no hay fila de stock
   const rows = await nocoGet(T.stock, `&where=(Producto_Codigo,eq,${parseInt(item.sku, 10)})`)
   if (!rows.length) return
   const row = rows[0]
@@ -1161,6 +1162,72 @@ app.patch("/api/catalogo/:id/precio", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+// ── Vendidos sin registrar ─────────────────────────────
+// En la nota se puede agregar un producto que no está en el catálogo (nombre,
+// precio y cantidad) para no detener la venta. Esas líneas quedan como
+// pendientes hasta que alguien las da de alta o las descarta; la marca se
+// guarda en la misma línea de la nota (registrado: código | "descartado").
+const claveLibre = (nombre) => String(nombre ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim()
+const itemsDe = (n) => { try { return JSON.parse(n.Items_JSON || "[]") } catch { return [] } }
+
+async function notasConLibres() {
+  const notas = await nocoGet(T.ventas, "&fields=Id,Folio,Fecha,EstadoNota,Sucursal,Vendedor,Items_JSON")
+  return notas.filter(n => ["en_caja", "pagada"].includes(n.EstadoNota) && itemsDe(n).some(it => it?.tipo === "libre"))
+}
+
+app.get("/api/productos-pendientes", exigeNivel("gerente"), async (req, res) => {
+  try {
+    const grupos = new Map()
+    for (const n of await notasConLibres()) {
+      for (const it of itemsDe(n)) {
+        if (it?.tipo !== "libre" || it.registrado) continue
+        const clave = claveLibre(it.name)
+        if (!clave) continue
+        const g = grupos.get(clave) ?? { clave, nombre: String(it.name).trim(), veces: 0, cantidad: 0, ultimoPrecio: 0, ultimaFecha: "", folios: [], sucursales: [] }
+        g.veces++
+        g.cantidad += Number(it.qty) || 0
+        if (String(n.Fecha) >= g.ultimaFecha) { g.ultimaFecha = String(n.Fecha ?? ""); g.ultimoPrecio = Number(it.precio) || 0; g.nombre = String(it.name).trim() }
+        if (!g.folios.includes(n.Folio)) g.folios.push(n.Folio)
+        if (n.Sucursal && !g.sucursales.includes(n.Sucursal)) g.sucursales.push(n.Sucursal)
+        grupos.set(clave, g)
+      }
+    }
+    res.json([...grupos.values()].sort((a, b) => b.veces - a.veces || a.nombre.localeCompare(b.nombre)))
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// Cerrar un pendiente: ya se registró (sku) o no vale la pena (descartar).
+// Al registrar, el inventario arranca en 100 por sucursal para que no salga
+// "sin stock" mientras se hace el conteo real; solo si todavía está en 0.
+app.post("/api/productos-pendientes/resolver", exigeNivel("gerente"), async (req, res) => {
+  const clave = claveLibre(req.body?.clave)
+  const sku = parseInt(req.body?.sku, 10)
+  const descartar = req.body?.descartar === true
+  if (!clave) return res.status(400).json({ error: "Falta cuál pendiente" })
+  if (!descartar && !sku) return res.status(400).json({ error: "Falta el código del producto" })
+  try {
+    let notas = 0
+    for (const n of await notasConLibres()) {
+      let cambio = false
+      const items = itemsDe(n).map(it => {
+        if (it?.tipo !== "libre" || it.registrado || claveLibre(it.name) !== clave) return it
+        cambio = true
+        return { ...it, registrado: descartar ? "descartado" : String(sku).padStart(4, "0") }
+      })
+      if (cambio) { await nocoPatch(T.ventas, { Id: n.Id, Items_JSON: JSON.stringify(items) }); notas++ }
+    }
+    let stockInicial = false
+    if (!descartar && req.body?.stockInicial !== false) {
+      const [row] = await nocoGet(T.stock, `&where=(Producto_Codigo,eq,${sku})`)
+      if (row && !(row.Centro || row.Repostero || row.Bodega)) {
+        await nocoPatch(T.stock, { Id: row.Id, Centro: 100, Repostero: 100, Bodega: 100, Total: 300 })
+        stockInicial = true
+      }
+    }
+    res.json({ ok: true, notas, stockInicial })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
 app.post("/api/catalogo", async (req, res) => {
   const { sku, nombre, tipo, unidad, marca, min, costo, precio, facturable, piezasPorUnidad, presentaciones, codigoBarras, proveedor, invMaximo } = req.body
   try {
@@ -1228,6 +1295,7 @@ app.post("/api/ventas", exigeSucursal(), async (req, res) => {
     })
     const campo = sucursal === "centro" ? "Centro" : sucursal === "repostero" ? "Repostero" : "Bodega"
     for (const item of items) {
+      if (item?.tipo === "libre" || item?.tipo === "descuento") continue
       await descontarNiveles({ ...item, sku: item.sku }, campo)
     }
     res.json({ ok: true })
@@ -1409,6 +1477,7 @@ app.post("/api/pedidos-clientes", exigeSucursal(), async (req, res) => {
     })
     const campo = sucursal === "Repostero" ? "Repostero" : sucursal === "Bodega" ? "Bodega" : "Centro"
     for (const item of (items ?? [])) {
+      if (!parseInt(item?.sku, 10)) continue   // sin código: no hay inventario
       const rows = await nocoGet(T.stock, `&where=(Producto_Codigo,eq,${parseInt(item.sku, 10)})`)
       if (!rows.length) continue
       const row   = rows[0]
@@ -2035,7 +2104,7 @@ app.get("/api/stock-comprometido", async (req, res) => {
       let items = []
       try { items = JSON.parse(n.Items_JSON || "[]") } catch {}
       for (const it of items) {
-        if (!it || it.tipo === "descuento" || !it.sku) continue
+        if (!it || it.tipo === "descuento" || it.tipo === "libre" || !it.sku) continue
         // Mismo factor que usa descontarNiveles() al cobrar, para que lo
         // apartado y lo que se descuenta estén en la misma unidad.
         const base = (Number(it.qty) || 0) * (Number(it.factor ?? it.piezasPorUnidad) || 1)
@@ -2156,7 +2225,9 @@ app.patch("/api/caja/:id/cobrar", exigeSucursal(), async (req, res) => {
     const campo = suc.includes("repostero") ? "Repostero" : suc.includes("bodega") ? "Bodega" : "Centro"
 
     // Las líneas de descuento viajan en el mismo array pero no son productos.
-    const productos = items.filter(i => i && i.tipo !== "descuento")
+    // Las líneas de producto sin código ("libre") se cobran, pero no son del
+    // catálogo: no tienen inventario que revisar ni descontar.
+    const productos = items.filter(i => i && i.tipo !== "descuento" && i.tipo !== "libre")
 
     // Se revisa antes de descontar nada. Si no alcanza se devuelve qué falta,
     // para que en caja se decida: no siempre el sistema tiene la razón contra

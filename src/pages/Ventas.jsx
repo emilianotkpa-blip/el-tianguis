@@ -9,6 +9,7 @@ import Select from "../components/Select"
 import { SUCURSALES, TIPOS_CONFIG } from "../data"
 import { getCatalogo, postNota, crearBorrador, confirmarNota, cancelarBorrador, getClientes, postAbrirCaja, printFolio, getPromos, guardarItemsBorrador, getStockComprometido, actualizarPrecio, getPerfil } from "../api"
 import PrecioEditable, { NubeActualizado } from "../components/PrecioEditable"
+import ProductoLibre from "../components/ProductoLibre"
 import { puedeEditarPrecios } from "../../shared/roles"
 import { fmtMoney, fmtBase, todayISO, tipoLabel, precioMenudeo } from "../utils"
 import { evaluarPromos, sugerenciasPromos, describirRegla, simularRegla, soloProductos } from "../promos"
@@ -81,6 +82,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
 
   // Precios de ítem en carrito
   const [preciosModal, setPreciosModal] = useState(null) // { item, producto }
+  const [libreAbierto, setLibreAbierto] = useState(null)  // null | nombre inicial
 
   const searchRef = useRef(null)
 
@@ -520,6 +522,29 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   const iva       = conIva ? baseIva * 0.16 : 0
   const total     = subtotal + iva
 
+  // Producto sin código: se cobra, no descuenta inventario y queda pendiente
+  // de registrar. El sku no es un número a propósito: así el servidor sabe
+  // que no hay fila de stock que tocar.
+  const agregarLibre = ({ nombre, precio, qty }) => {
+    const id = `L${Date.now().toString(36)}`
+    setCart(c => [...c, {
+      key: `libre__${id}`, sku: id, tipo: "libre", name: nombre,
+      presId: "libre", presLabel: "Sin código", precio, factor: 1,
+      precioRef: null, nivel: "pieza", facturable: true, esMayoreo: false, qty,
+    }])
+    pulseCart()
+    setNotaAbierta(true)
+    setSearch("")
+    if (!borradorId && !creatingRef.current) {
+      creatingRef.current = true
+      crearBorrador({ sucursal: suc, vendedor: user?.name ?? "" })
+        .then(r => { setBorradorId(r.id); setFolio(r.folio) })
+        .catch(() => addToast({ kind: "warn", msg: "Sin conexión — folio se generará al enviar" }))
+        .finally(() => { creatingRef.current = false })
+    }
+    addToast({ kind: "ok", msg: `${nombre} agregado · queda pendiente de registrar` })
+  }
+
   const handleCambiarPres = (nuevaPres) => {
     if (!preciosModal) return
     const { item, producto } = preciosModal
@@ -556,6 +581,10 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   // Corregir el precio en la nota lo corrige en el catálogo: los precios se
   // van poniendo al día conforme se vende.
   const guardarPrecio = async (it, nuevo) => {
+    if (it.tipo === "libre") {   // no hay catálogo que actualizar: solo esta nota
+      setCart(c => c.map(x => x.key === it.key ? { ...x, precio: nuevo } : x))
+      return
+    }
     const prod = productos.find(p => p.sku === it.sku)
     if (!prod) return
     const presId  = it.presId === "pieza" ? null : String(it.presId).replace(/_may$/, "")
@@ -827,6 +856,12 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
           columna derecha, para no robarle alto al catálogo. */}
 
       {/* Modales */}
+      <ProductoLibre
+        open={libreAbierto !== null}
+        nombreInicial={libreAbierto ?? ""}
+        onAgregar={agregarLibre}
+        onClose={() => { setLibreAbierto(null); searchRef.current?.focus() }}
+      />
       <Modal
         open={verPaquetes}
         onClose={() => setVerPaquetes(false)}
@@ -921,6 +956,9 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
             </div>
 
             <div className="pos-barra-der">
+              <button className="btn btn-default btn-sm" onClick={() => setLibreAbierto(search.trim())} title="Agregar algo que no está en el catálogo">
+                <Icon name="plus" size={12} /> Sin código
+              </button>
               {paquetesOfrecibles.length > 0 && (
                 <button className="btn btn-default btn-sm paquetes-btn" onClick={() => setVerPaquetes(true)}>
                   <Icon name="sparkle" size={12} /> Paquetes
@@ -943,6 +981,15 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
           <div className="products-grid" ref={gridRef}>
             {loading
               ? <TilesSkeleton count={8} />
+              : visibles.length === 0 && search.trim()
+              ? (
+                <div className="sin-resultados-libre">
+                  <div className="muted">No hay ningún producto con «{search.trim()}».</div>
+                  <button className="btn btn-wine btn-sm" onClick={() => setLibreAbierto(search.trim())}>
+                    <Icon name="plus" size={12} /> Agregarlo como producto sin código
+                  </button>
+                </div>
+              )
               : visibles.map(p => {
                 const stock = disponibleDe(p)
                 const apartado = comprometido[p.sku] ?? 0
@@ -1069,7 +1116,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                           <input type="number" min="1" value={it.qty} onChange={e => setQty(it.key, parseInt(e.target.value) || 0)} />
                           <button onClick={() => incrementQty(it.key)}>+</button>
                         </div>
-                        <PrecioEditable precio={it.precio} marca={marcaDe(it)} editable={editaPrecios} onGuardar={n => guardarPrecio(it, n)} />
+                        <PrecioEditable precio={it.precio} marca={marcaDe(it)} editable={editaPrecios || it.tipo === "libre"} onGuardar={n => guardarPrecio(it, n)} />
                       </div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
