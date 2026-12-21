@@ -971,6 +971,8 @@ app.get("/api/catalogo", async (req, res) => {
       let stockNiveles   = { centro: {}, repostero: {}, bodega: {} }
       try { presentaciones = p.Presentaciones ? JSON.parse(p.Presentaciones) : [] } catch {}
       try { if (s.StockNiveles) stockNiveles = JSON.parse(s.StockNiveles) } catch {}
+      let preciosActualizados = {}
+      try { if (p.PreciosActualizados) preciosActualizados = JSON.parse(p.PreciosActualizados) } catch {}
       return {
         _id: p.Id, _stockId: s.Id ?? null,
         sku: String(p.Codigo).padStart(4, "0"),
@@ -987,6 +989,7 @@ app.get("/api/catalogo", async (req, res) => {
         presentaciones,
         stock: { centro: s.Centro ?? 0, repostero: s.Repostero ?? 0, bodega: s.Bodega ?? 0 },
         stockNiveles,
+        preciosActualizados,
         imagen: urlImagen(p),
       }
     }))
@@ -1052,6 +1055,94 @@ app.patch("/api/catalogo/:id", async (req, res) => {
   } catch (err) {
     res.status(500).json({ error: err.message })
   }
+})
+
+// ── Precio actualizado desde Ventas ────────────────────
+// Los precios del catálogo están viejos y se van corrigiendo conforme se
+// vende: el vendedor cambia el precio en la nota y queda como precio nuevo del
+// catálogo. Cada cambio deja marca en PreciosActualizados (JSON por
+// presentación: cuándo, quién y cuánto costaba antes), que es lo que pinta la
+// nubecita de "actualizado" y deja ver quién movió qué.
+const COL_PRECIOS_ACT = "PreciosActualizados"
+let colPreciosLista = null   // null = sin revisar · true = existe · false = no se pudo crear
+
+async function asegurarColPrecios() {
+  if (colPreciosLista !== null) return colPreciosLista
+  try {
+    const meta = await (await fetch(`${NOCO_URL}/api/v2/meta/tables/${T.productos}`, { headers: { "xc-token": NOCO_TOKEN } })).json()
+    if ((meta.columns ?? []).some(c => c.title === COL_PRECIOS_ACT)) return (colPreciosLista = true)
+    const r = await fetch(`${NOCO_URL}/api/v2/meta/tables/${T.productos}/columns`, {
+      method: "POST",
+      headers: { "xc-token": NOCO_TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify({ title: COL_PRECIOS_ACT, column_name: COL_PRECIOS_ACT, uidt: "LongText" }),
+    })
+    if (!r.ok) console.warn(`No se pudo crear la columna ${COL_PRECIOS_ACT}: ${r.status} ${await r.text()}`)
+    return (colPreciosLista = r.ok)
+  } catch (err) {
+    console.warn(`No se pudo revisar la columna ${COL_PRECIOS_ACT}: ${err.message}`)
+    return (colPreciosLista = false)
+  }
+}
+
+// La llave de la marca: la presentación ("pza", "caja"…) o "base" si el
+// producto no tiene presentaciones; con "_may" si fue el precio de mayoreo.
+const llavePrecio = (presId, mayoreo) => `${presId || "base"}${mayoreo ? "_may" : ""}`
+
+app.patch("/api/catalogo/:id/precio", async (req, res) => {
+  const id = parseInt(req.params.id, 10)
+  const precio = Math.round(Number(req.body?.precio) * 100) / 100
+  const mayoreo = req.body?.mayoreo === true
+  // "pieza" es lo que Ventas usa cuando el producto no tiene presentaciones
+  const presId = req.body?.presId && req.body.presId !== "pieza" ? String(req.body.presId) : null
+  if (!id) return res.status(400).json({ error: "Producto no válido" })
+  if (!(precio > 0)) return res.status(400).json({ error: "El precio tiene que ser mayor a 0" })
+  try {
+    const [p] = await nocoGet(T.productos, `&where=(Id,eq,${id})`)
+    if (!p) return res.status(404).json({ error: "Producto no encontrado" })
+
+    const update = { Id: id }
+    let antes
+    if (presId) {
+      let pres = []
+      try { pres = p.Presentaciones ? JSON.parse(p.Presentaciones) : [] } catch {}
+      const i = pres.findIndex(x => String(x.id) === presId)
+      if (i < 0) return res.status(404).json({ error: "Esa presentación ya no existe en el producto" })
+      const campo = mayoreo ? "precioMayoreo" : "precio"
+      antes = Number(pres[i][campo]) || 0
+      pres[i] = { ...pres[i], [campo]: precio }
+      update.Presentaciones = JSON.stringify(pres)
+    } else if (mayoreo) {
+      antes = Number(p.PrecioMayoreo) || 0
+      update.PrecioMayoreo = precio
+    } else {
+      antes = Number(p.Precio) || 0
+      update.Precio = precio
+    }
+
+    const marca = {
+      fecha: fechaNegocio(), hora: horaNegocio(),
+      por: req.usuario?.nombre || req.usuario?.email || String(req.body?.por ?? ""),
+      antes, nuevo: precio,
+    }
+    let marcas = {}
+    try { if (p[COL_PRECIOS_ACT]) marcas = JSON.parse(p[COL_PRECIOS_ACT]) } catch {}
+    marcas[llavePrecio(presId, mayoreo)] = marca
+
+    // El precio es lo importante: si la marca no se puede guardar (columna
+    // que no existe y no se pudo crear), el precio se guarda de todos modos.
+    let conMarca = await asegurarColPrecios()
+    if (conMarca) {
+      try { await nocoPatch(T.productos, { ...update, [COL_PRECIOS_ACT]: JSON.stringify(marcas) }) }
+      catch (err) {
+        console.warn(`Precio sin marca (${err.message})`)
+        colPreciosLista = null
+        conMarca = false
+      }
+    }
+    if (!conMarca) await nocoPatch(T.productos, update)
+
+    res.json({ ok: true, precio, antes, marca: conMarca ? marca : null, preciosActualizados: conMarca ? marcas : null })
+  } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
 app.post("/api/catalogo", async (req, res) => {

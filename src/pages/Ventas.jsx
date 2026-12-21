@@ -7,7 +7,8 @@ import PresPicker, { AbrirCajaModal, CartItemPreciosModal } from "../components/
 import { TilesSkeleton } from "../components/Skeleton"
 import Select from "../components/Select"
 import { SUCURSALES, TIPOS_CONFIG } from "../data"
-import { getCatalogo, postNota, crearBorrador, confirmarNota, cancelarBorrador, getClientes, postAbrirCaja, printFolio, getPromos, guardarItemsBorrador, getStockComprometido } from "../api"
+import { getCatalogo, postNota, crearBorrador, confirmarNota, cancelarBorrador, getClientes, postAbrirCaja, printFolio, getPromos, guardarItemsBorrador, getStockComprometido, actualizarPrecio } from "../api"
+import PrecioEditable, { NubeActualizado } from "../components/PrecioEditable"
 import { fmtMoney, fmtBase, todayISO, tipoLabel, precioMenudeo } from "../utils"
 import { evaluarPromos, sugerenciasPromos, describirRegla, simularRegla, soloProductos } from "../promos"
 import JsBarcode from "jsbarcode"
@@ -534,6 +535,38 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     })
   }
 
+  // La marca de "actualizado" de una línea de la nota: misma llave que usa el
+  // servidor ("base" sin presentaciones, "caja_may" para mayoreo de caja).
+  const llaveDe = (it) => it.presId === "pieza" ? "base" : it.presId
+  const marcaDe = (it) => productos.find(p => p.sku === it.sku)?.preciosActualizados?.[llaveDe(it)] ?? null
+
+  // Corregir el precio en la nota lo corrige en el catálogo: los precios se
+  // van poniendo al día conforme se vende.
+  const guardarPrecio = async (it, nuevo) => {
+    const prod = productos.find(p => p.sku === it.sku)
+    if (!prod) return
+    const presId  = it.presId === "pieza" ? null : String(it.presId).replace(/_may$/, "")
+    const mayoreo = !!it.esMayoreo
+    try {
+      const r = await actualizarPrecio(prod._id, { presId, mayoreo, precio: nuevo, por: user?.name ?? "" })
+      const campo = mayoreo ? "precioMayoreo" : "precio"
+      setCart(c => c.map(x => x.key === it.key ? { ...x, precio: r.precio } : x))
+      setProductos(prev => prev.map(p => {
+        if (p.sku !== it.sku) return p
+        const cambio = presId
+          ? { presentaciones: p.presentaciones.map(x => String(x.id) === presId ? { ...x, [campo]: r.precio } : x) }
+          : { [campo]: r.precio }
+        return { ...p, ...cambio, preciosActualizados: r.preciosActualizados ?? p.preciosActualizados }
+      }))
+      addToast({ kind: "ok", msg: r.marca
+        ? `Precio actualizado: ${it.name} ${it.presLabel} → ${fmtMoney(r.precio)}`
+        : `Precio guardado (${fmtMoney(r.precio)}), pero no se pudo guardar la marca de actualizado` })
+    } catch (err) {
+      addToast({ kind: "err", msg: `No se guardó el precio: ${err.message}` })
+      throw err
+    }
+  }
+
   const resetVenta = useCallback(() => {
     if (borradorId) cancelarBorrador(borradorId).catch(() => {})
     sessionStorage.removeItem(`elt_draft_${user?.email ?? "guest"}`)
@@ -911,6 +944,14 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                   : (p.unidad || "")
                 return (
                   <button key={p.sku} className={"product-tile" + (out ? " agotado" : "")} onClick={() => handleProductoClick(p)}>
+                    {(() => {
+                      // La nube sale si algún precio del producto ya se puso al día;
+                      // el globito dice el más reciente.
+                      const marcas = Object.values(p.preciosActualizados ?? {})
+                      if (!marcas.length) return null
+                      const ultima = marcas.reduce((a, b) => `${b.fecha} ${b.hora}` > `${a.fecha} ${a.hora}` ? b : a)
+                      return <span className="tile-nube"><NubeActualizado marca={ultima} size={18} /></span>
+                    })()}
                     <div className="sku">{p.sku}</div>
                     <div className="name">{p.name}</div>
                     <div className="meta">
@@ -1015,7 +1056,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                           <input type="number" min="1" value={it.qty} onChange={e => setQty(it.key, parseInt(e.target.value) || 0)} />
                           <button onClick={() => incrementQty(it.key)}>+</button>
                         </div>
-                        <span className="price-line">{fmtMoney(it.precio)} c/u</span>
+                        <PrecioEditable precio={it.precio} marca={marcaDe(it)} onGuardar={n => guardarPrecio(it, n)} />
                       </div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>

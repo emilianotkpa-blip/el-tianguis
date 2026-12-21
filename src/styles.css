@@ -4581,3 +4581,26 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
   /* El subtítulo de la pantalla se comía dos renglones */
   .ia-page .page-subtitle { display: none; }
 }
+
+/* ── Precio editable en la nota + marca de "actualizado" ── */
+.nube-actualizado { display: inline-flex; color: var(--ok); flex-shrink: 0; line-height: 0; }
+.precio-editable {
+  display: inline-flex; align-items: center; gap: 4px;
+  background: none; border: 1px dashed transparent; border-radius: 4px;
+  padding: 1px 4px; margin: -1px -4px; cursor: pointer; color: var(--text-muted);
+}
+.precio-editable:hover, .precio-editable:focus-visible { border-color: var(--border); color: var(--text); }
+.precio-editando { display: inline-flex; align-items: center; gap: 3px; }
+.precio-editando .precio-signo { font-size: 11px; color: var(--text-muted); font-family: var(--font-mono); }
+.precio-editando input {
+  width: 72px; height: 26px; padding: 0 6px; font-size: 13px; font-family: var(--font-mono);
+  border: 1px solid var(--border); border-radius: 4px; background: var(--bg-elev); color: var(--text);
+}
+.precio-editando button {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 26px; height: 26px; border-radius: 4px; border: 1px solid var(--border);
+  background: var(--bg-sunken); color: var(--text-muted); cursor: pointer;
+}
+.precio-editando .precio-ok { background: var(--ok); border-color: var(--ok); color: #fff; }
+.precio-editando button:disabled { opacity: .5; cursor: default; }
+.product-tile .tile-nube { position: absolute; top: 8px; right: 9px; }
