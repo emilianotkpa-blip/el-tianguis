@@ -15,6 +15,7 @@ import { coincide } from "../buscar"
 const emptyForm = {
   sku: "", tipo: "", name: "", marca: "", min: 5,
   costo: "", facturable: true, proveedor: "", invMaximo: "", codigoBarras: "",
+  medidas: "",
 }
 
 // Genera un id único para presentaciones adicionales (multiPaq)
@@ -97,6 +98,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
       min: p.min, costo: p.costo || "", facturable: p.facturable !== false,
       proveedor: p.proveedor || "", invMaximo: p.invMaximo || "",
       codigoBarras: p.codigoBarras || "",
+      medidas: (p.medidas ?? []).join(", "),
     })
     const pres = Array.isArray(p.presentaciones) && p.presentaciones.length
       ? p.presentaciones.map(x => ({
@@ -351,6 +353,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
         proveedor: form.proveedor || "",
         invMaximo: form.invMaximo ? Number(form.invMaximo) : 0,
         codigoBarras: form.codigoBarras?.trim() || "",
+        medidas: String(form.medidas ?? "").split(/[,\n]/).map(x => x.trim()).filter(Boolean),
         presentaciones: presPayload,
         // precio legacy = primera presentación activa con factor > 0
         precio: presActivas.find(p => p.factor)?.precio ? parseFloat(presActivas.find(p => p.factor).precio) : 0,
@@ -730,6 +733,17 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
                   Debe comenzar con "{cfg.prefijo}"
                 </span>
               )}
+            </div>
+            <div className="form-row" style={{ gridColumn: "1/-1" }}>
+              <label>Medidas del grupo <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span></label>
+              <input
+                value={form.medidas}
+                onChange={setF("medidas")}
+                placeholder="Ej. 15x25, 20x30, 25x35, 30x40"
+              />
+              <span style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
+                Para varias medidas con el mismo precio. Al vender se elige la medida; el precio y el inventario son de este producto.
+              </span>
             </div>
             <div className="form-row" style={{ gridColumn: "1/-1" }}>
               <label>Imagen</label>

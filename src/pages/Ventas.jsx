@@ -76,6 +76,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
 
   // Selector de presentación
   const [presModal, setPresModal] = useState(null)
+  const [medidaModal, setMedidaModal] = useState(null)   // producto-grupo esperando medida
 
   // Abrir caja
   const [cajaModal, setCajaModal] = useState(null) // { producto, pres, cajaLevel }
@@ -214,7 +215,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
         const raw = search.trim()
         const porCodigo = (p.codigoBarras && p.codigoBarras === raw)
           || (Array.isArray(p.presentaciones) && p.presentaciones.some(pr => pr.codigoBarras && pr.codigoBarras === raw))
-        if (!porCodigo && !coincide(search, p.name, p.sku)) return false
+        if (!porCodigo && !coincide(search, p.name, p.sku, (p.medidas ?? []).join(" "))) return false
       }
       return true
     }), [productos, search, cat])
@@ -281,13 +282,14 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     const factor    = pres ? (pres.factor ?? 1) : (p.piezasPorUnidad ?? 1)
     const label     = pres ? (pres.presLabel ?? pres.label) : (p.unidad || "Pieza")
     const presId    = pres ? pres.id + (esMayoreo ? "_may" : "") : "pieza"
-    const key       = p.sku + "__" + presId
+    const medida    = p._medida ?? null
+    const key       = p.sku + "__" + presId + (medida ? "__" + medida : "")
 
     setCart(c => {
       const ex = c.find(it => it.key === key)
       if (ex) return c.map(it => it.key === key ? { ...it, qty: it.qty + 1 } : it)
       return [...c, {
-        key, sku: p.sku, name: p.name,
+        key, sku: p.sku, name: medida ? `${p.name} · ${medida}` : p.name, medida,
         presId, presLabel: label, precio, factor,
         precioRef: precioMenudeo(p, factor),
         nivel: pres?.nivel ?? "pieza",
@@ -357,6 +359,9 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   const disponibleDe = (p) => Math.max(0, (p.stock?.[suc] ?? 0) - (comprometido[p.sku] ?? 0))
 
   const handleProductoClick = (p) => {
+    // Grupo de medidas: primero cuál medida, luego el flujo normal. La medida
+    // viaja pegada al producto (_medida) hasta que entra a la nota.
+    if (p.medidas?.length && !p._medida) { setMedidaModal(p); return }
     const pres    = (p.presentaciones || [])
     const agotado = disponibleDe(p) <= 0
 
@@ -558,12 +563,13 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     const factor    = nuevaPres.factor ?? 1
     const label     = nuevaPres.presLabel ?? nuevaPres.label
     const presId    = nuevaPres.id + (esMayoreo ? "_may" : "")
-    const key       = producto.sku + "__" + presId
+    const medida    = item.medida ?? null
+    const key       = producto.sku + "__" + presId + (medida ? "__" + medida : "")
     setCart(c => {
       const ex = c.find(it => it.key === key)
       if (ex) return c.map(it => it.key === key ? { ...it, qty: it.qty + qty } : it)
       return [...c, {
-        key, sku: producto.sku, name: producto.name,
+        key, sku: producto.sku, name: medida ? `${producto.name} · ${medida}` : producto.name, medida,
         presId, presLabel: label, precio, factor,
         precioRef: precioMenudeo(producto, factor),
         nivel: nuevaPres?.nivel ?? "pieza",
@@ -891,6 +897,21 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
         </div>
       </Modal>
 
+      <Modal
+        open={!!medidaModal}
+        onClose={() => setMedidaModal(null)}
+        title={medidaModal ? `${medidaModal.name} · ¿qué medida?` : ""}
+      >
+        <div className="medidas-grid">
+          {(medidaModal?.medidas ?? []).map(m => (
+            <button key={m} className="btn btn-default medida-btn"
+              onClick={() => { const p = medidaModal; setMedidaModal(null); handleProductoClick({ ...p, _medida: m }) }}>
+              {m}
+            </button>
+          ))}
+        </div>
+      </Modal>
+
       {presModal && (
         <PresPicker
           producto={presModal} suc={suc} cart={cart}
@@ -1026,6 +1047,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                         : precioMostrar > 0 ? fmtMoney(precioMostrar) : <span style={{ fontSize: 11, opacity: .5 }}>Sin precio</span>
                       }
                     </div>
+                    {p.medidas?.length > 0 && <div className="stock-low" style={{ color: "var(--text-muted)", fontSize: 10 }}>{p.medidas.length} medidas · {p.medidas[0]} a {p.medidas[p.medidas.length - 1]}</div>}
                     {pres.length > 1 && <div className="stock-low" style={{ color: "var(--text-muted)", fontSize: 10 }}>Toca para elegir presentación</div>}
                     {!p.facturable && <div className="stock-low" style={{ color: "var(--text-muted)" }}>Sin factura</div>}
                     {low && <div className="stock-low">⚠ Stock bajo</div>}

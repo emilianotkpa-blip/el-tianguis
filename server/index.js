@@ -975,6 +975,12 @@ app.get("/api/catalogo", async (req, res) => {
       let stockNiveles   = { centro: {}, repostero: {}, bodega: {} }
       try { presentaciones = p.Presentaciones ? JSON.parse(p.Presentaciones) : [] } catch {}
       try { if (s.StockNiveles) stockNiveles = JSON.parse(s.StockNiveles) } catch {}
+      // Grupo: un producto con varias medidas que comparten precio e
+      // inventario (p. ej. bolsas Polpusa de 15x25 a 30x40). Al vender se
+      // elige la medida y se anota en la línea de la nota.
+      let medidas = []
+      try { medidas = typeof p.Medidas === "string" ? JSON.parse(p.Medidas) : (p.Medidas ?? []) } catch {}
+      if (!Array.isArray(medidas)) medidas = []
       let preciosActualizados = {}
       try { if (p.PreciosActualizados) preciosActualizados = JSON.parse(p.PreciosActualizados) } catch {}
       return {
@@ -994,6 +1000,7 @@ app.get("/api/catalogo", async (req, res) => {
         stock: { centro: s.Centro ?? 0, repostero: s.Repostero ?? 0, bodega: s.Bodega ?? 0 },
         stockNiveles,
         preciosActualizados,
+        medidas,
         imagen: urlImagen(p),
       }
     }))
@@ -1036,6 +1043,7 @@ app.delete("/api/catalogo/:id/imagen", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+const limpiarMedidas = (v) => [...new Set((Array.isArray(v) ? v : String(v ?? "").split(/[,\n]/)).map(x => String(x).trim()).filter(Boolean))].slice(0, 60)
 app.patch("/api/catalogo/:id", async (req, res) => {
   const { nombre, tipo, unidad, marca, min, costo, precio, facturable, piezasPorUnidad, presentaciones, codigoBarras, precioMayoreo, proveedor, invMaximo } = req.body
   try {
@@ -1054,6 +1062,10 @@ app.patch("/api/catalogo/:id", async (req, res) => {
     if (precioMayoreo   !== undefined) update.PrecioMayoreo    = Number(precioMayoreo) || 0
     if (proveedor       !== undefined) update.Proveedor        = proveedor
     if (invMaximo       !== undefined) update.InvMaximo        = Number(invMaximo) || 0
+    if (req.body.medidas !== undefined) {
+      if (!(await asegurarColumna(T.productos, "Medidas", "LongText"))) return res.status(500).json({ error: "No se pudo preparar la columna Medidas en NocoDB" })
+      update.Medidas = JSON.stringify(limpiarMedidas(req.body.medidas))
+    }
     await nocoPatch(T.productos, update)
     res.json({ ok: true })
   } catch (err) {
@@ -1250,6 +1262,9 @@ app.post("/api/catalogo", async (req, res) => {
       Proveedor: proveedor || "",
       InvMaximo: Number(invMaximo) || 0,
     })
+    if (limpiarMedidas(req.body.medidas).length && await asegurarColumna(T.productos, "Medidas", "LongText")) {
+      await nocoPatch(T.productos, { Id: prod.Id, Medidas: JSON.stringify(limpiarMedidas(req.body.medidas)) })
+    }
 
     const stockRow = await nocoPost(T.stock, {
       Descripcion: nombre,

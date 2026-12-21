@@ -4642,3 +4642,7 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%;
   background: none; border: 0; padding: 0; cursor: pointer; text-align: left; color: var(--text);
 }
+
+/* Ventas › elegir medida de un grupo */
+.medidas-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
+.medida-btn { height: 52px; font-size: 15px; font-weight: 700; font-family: var(--font-mono); }
