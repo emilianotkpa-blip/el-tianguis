@@ -975,12 +975,6 @@ app.get("/api/catalogo", async (req, res) => {
       let stockNiveles   = { centro: {}, repostero: {}, bodega: {} }
       try { presentaciones = p.Presentaciones ? JSON.parse(p.Presentaciones) : [] } catch {}
       try { if (s.StockNiveles) stockNiveles = JSON.parse(s.StockNiveles) } catch {}
-      // Grupo: un producto con varias medidas que comparten precio e
-      // inventario (p. ej. bolsas Polpusa de 15x25 a 30x40). Al vender se
-      // elige la medida y se anota en la línea de la nota.
-      let medidas = []
-      try { medidas = typeof p.Medidas === "string" ? JSON.parse(p.Medidas) : (p.Medidas ?? []) } catch {}
-      if (!Array.isArray(medidas)) medidas = []
       let preciosActualizados = {}
       try { if (p.PreciosActualizados) preciosActualizados = JSON.parse(p.PreciosActualizados) } catch {}
       return {
@@ -1000,7 +994,7 @@ app.get("/api/catalogo", async (req, res) => {
         stock: { centro: s.Centro ?? 0, repostero: s.Repostero ?? 0, bodega: s.Bodega ?? 0 },
         stockNiveles,
         preciosActualizados,
-        medidas,
+        grupo: String(p.Grupo ?? "").trim(),
         imagen: urlImagen(p),
       }
     }))
@@ -1043,7 +1037,6 @@ app.delete("/api/catalogo/:id/imagen", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
-const limpiarMedidas = (v) => [...new Set((Array.isArray(v) ? v : String(v ?? "").split(/[,\n]/)).map(x => String(x).trim()).filter(Boolean))].slice(0, 60)
 app.patch("/api/catalogo/:id", async (req, res) => {
   const { nombre, tipo, unidad, marca, min, costo, precio, facturable, piezasPorUnidad, presentaciones, codigoBarras, precioMayoreo, proveedor, invMaximo } = req.body
   try {
@@ -1062,9 +1055,9 @@ app.patch("/api/catalogo/:id", async (req, res) => {
     if (precioMayoreo   !== undefined) update.PrecioMayoreo    = Number(precioMayoreo) || 0
     if (proveedor       !== undefined) update.Proveedor        = proveedor
     if (invMaximo       !== undefined) update.InvMaximo        = Number(invMaximo) || 0
-    if (req.body.medidas !== undefined) {
-      if (!(await asegurarColumna(T.productos, "Medidas", "LongText"))) return res.status(500).json({ error: "No se pudo preparar la columna Medidas en NocoDB" })
-      update.Medidas = JSON.stringify(limpiarMedidas(req.body.medidas))
+    if (req.body.grupo !== undefined) {
+      if (!(await asegurarColGrupo())) return res.status(500).json({ error: "No se pudo preparar la columna Grupo en NocoDB" })
+      update[COL_GRUPO] = nombreGrupo(req.body.grupo)
     }
     await nocoPatch(T.productos, update)
     res.json({ ok: true })
@@ -1112,6 +1105,70 @@ const asegurarColPrecios = () => asegurarColumna(T.productos, COL_PRECIOS_ACT, "
 // producto no tiene presentaciones; con "_may" si fue el precio de mayoreo.
 const llavePrecio = (presId, mayoreo) => `${presId || "base"}${mayoreo ? "_may" : ""}`
 
+// Las presentaciones llegan como texto JSON; alguna fila vieja trae un objeto.
+const presDe = (p) => {
+  let v = p?.Presentaciones
+  try { if (typeof v === "string") v = v ? JSON.parse(v) : [] } catch { v = [] }
+  return Array.isArray(v) ? v : (v && typeof v === "object" ? Object.values(v) : [])
+}
+
+// Cambia un precio de un producto (presentación, mayoreo o precio base) y deja
+// la marca de "actualizado". La usan el cambio de uno y el de todo un grupo.
+// Busca la presentación por id y, si no, por nombre: en un grupo cada producto
+// puede tener ids distintos para el mismo "1/4 kg".
+async function aplicarPrecio(p, { presId, presLabel, mayoreo, precio, por }) {
+  const update = { Id: p.Id }
+  let antes, llave
+  if (presId || presLabel) {
+    const pres = presDe(p)
+    let i = presId ? pres.findIndex(x => String(x.id) === presId) : -1
+    if (i < 0 && presLabel) i = pres.findIndex(x => String(x.label ?? "").trim().toLowerCase() === String(presLabel).trim().toLowerCase())
+    if (i < 0) return null
+    const campo = mayoreo ? "precioMayoreo" : "precio"
+    antes = Number(pres[i][campo]) || 0
+    pres[i] = { ...pres[i], [campo]: precio }
+    update.Presentaciones = JSON.stringify(pres)
+    llave = llavePrecio(String(pres[i].id), mayoreo)
+  } else if (mayoreo) {
+    antes = Number(p.PrecioMayoreo) || 0
+    update.PrecioMayoreo = precio
+    llave = llavePrecio(null, true)
+  } else {
+    antes = Number(p.Precio) || 0
+    update.Precio = precio
+    llave = llavePrecio(null, false)
+  }
+  const marca = { fecha: fechaNegocio(), hora: horaNegocio(), por: por ?? "", antes, nuevo: precio }
+  let marcas = {}
+  try { if (p[COL_PRECIOS_ACT]) marcas = typeof p[COL_PRECIOS_ACT] === "string" ? JSON.parse(p[COL_PRECIOS_ACT]) : p[COL_PRECIOS_ACT] } catch {}
+  marcas[llave] = marca
+
+  // El precio es lo importante: si la marca no se puede guardar (columna
+  // que no existe y no se pudo crear), el precio se guarda de todos modos.
+  let conMarca = await asegurarColPrecios()
+  if (conMarca) {
+    try { await nocoPatch(T.productos, { ...update, [COL_PRECIOS_ACT]: JSON.stringify(marcas) }) }
+    catch (err) {
+      console.warn(`Precio sin marca (${err.message})`)
+      columnasListas.delete(`${T.productos}:${COL_PRECIOS_ACT}`)
+      conMarca = false
+    }
+  }
+  if (!conMarca) await nocoPatch(T.productos, update)
+  return { antes, marca: conMarca ? marca : null, marcas: conMarca ? marcas : null }
+}
+
+const quienCambia = (req) => req.usuario?.nombre || req.usuario?.email || String(req.body?.por ?? "")
+const sinPermisoPrecios = (req, res) => {
+  // Sin Supabase no hay usuario (login viejo, sin candados): se deja pasar
+  // como en el resto del panel.
+  if (req.usuario && !puedeEditarPrecios(req.usuario)) {
+    res.status(403).json({ error: "Tu cuenta no tiene permiso para cambiar precios. Pídeselo a dirección." })
+    return true
+  }
+  return false
+}
+
 app.patch("/api/catalogo/:id/precio", async (req, res) => {
   const id = parseInt(req.params.id, 10)
   const precio = Math.round(Number(req.body?.precio) * 100) / 100
@@ -1119,58 +1176,99 @@ app.patch("/api/catalogo/:id/precio", async (req, res) => {
   // "pieza" es lo que Ventas usa cuando el producto no tiene presentaciones
   const presId = req.body?.presId && req.body.presId !== "pieza" ? String(req.body.presId) : null
   if (!id) return res.status(400).json({ error: "Producto no válido" })
-  // Sin Supabase no hay usuario (login viejo, sin candados): se deja pasar como
-  // en el resto del panel.
-  if (req.usuario && !puedeEditarPrecios(req.usuario)) {
-    return res.status(403).json({ error: "Tu cuenta no tiene permiso para cambiar precios. Pídeselo a dirección." })
-  }
+  if (sinPermisoPrecios(req, res)) return
   if (!(precio > 0)) return res.status(400).json({ error: "El precio tiene que ser mayor a 0" })
   try {
     const [p] = await nocoGet(T.productos, `&where=(Id,eq,${id})`)
     if (!p) return res.status(404).json({ error: "Producto no encontrado" })
+    const r = await aplicarPrecio(p, { presId, mayoreo, precio, por: quienCambia(req) })
+    if (!r) return res.status(404).json({ error: "Esa presentación ya no existe en el producto" })
+    res.json({ ok: true, precio, antes: r.antes, marca: r.marca, preciosActualizados: r.marcas })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
 
-    const update = { Id: id }
-    let antes
-    if (presId) {
-      let pres = []
-      try { pres = p.Presentaciones ? JSON.parse(p.Presentaciones) : [] } catch {}
-      const i = pres.findIndex(x => String(x.id) === presId)
-      if (i < 0) return res.status(404).json({ error: "Esa presentación ya no existe en el producto" })
-      const campo = mayoreo ? "precioMayoreo" : "precio"
-      antes = Number(pres[i][campo]) || 0
-      pres[i] = { ...pres[i], [campo]: precio }
-      update.Presentaciones = JSON.stringify(pres)
-    } else if (mayoreo) {
-      antes = Number(p.PrecioMayoreo) || 0
-      update.PrecioMayoreo = precio
-    } else {
-      antes = Number(p.Precio) || 0
-      update.Precio = precio
+// ── Grupos de productos ────────────────────────────────
+// Un grupo junta productos que sí existen (cada uno con su código y su propio
+// inventario), p. ej. las bolsas Polpusa de 15x25 a 30x40, que valen lo mismo.
+// Sirve para cambiarles el precio a todos de una vez y para dar de alta una
+// medida nueva con los precios del grupo. Vive en la columna Grupo del
+// producto: el grupo son los productos que tienen el mismo nombre ahí.
+const COL_GRUPO = "Grupo"
+const asegurarColGrupo = () => asegurarColumna(T.productos, COL_GRUPO, "SingleLineText")
+const nombreGrupo = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 80)
+const mismoGrupo = (a, b) => nombreGrupo(a).toLowerCase() === nombreGrupo(b).toLowerCase() && nombreGrupo(a) !== ""
+const miembrosDe = async (grupo) => soloActivos(await nocoGet(T.productos)).filter(p => mismoGrupo(p[COL_GRUPO], grupo))
+
+// Meter o sacar productos de un grupo (grupo "" = sacar)
+app.post("/api/grupos/asignar", exigeNivel("gerente"), async (req, res) => {
+  const grupo = nombreGrupo(req.body?.grupo)
+  const ids = (req.body?.ids ?? []).map(n => parseInt(n, 10)).filter(Boolean)
+  if (!ids.length) return res.status(400).json({ error: "No se eligió ningún producto" })
+  try {
+    if (!(await asegurarColGrupo())) return res.status(500).json({ error: "No se pudo preparar la columna Grupo en NocoDB" })
+    for (const id of ids) await nocoPatch(T.productos, { Id: id, [COL_GRUPO]: grupo })
+    res.json({ ok: true, grupo, productos: ids.length })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// Precio para todo el grupo: se aplica a la presentación con ese nombre (o id)
+// en cada producto. Los que no la tienen se avisan y no se tocan.
+app.post("/api/grupos/precio", async (req, res) => {
+  const grupo = nombreGrupo(req.body?.grupo)
+  const precio = Math.round(Number(req.body?.precio) * 100) / 100
+  const mayoreo = req.body?.mayoreo === true
+  const presId = req.body?.presId && req.body.presId !== "pieza" ? String(req.body.presId) : null
+  const presLabel = req.body?.presLabel ? String(req.body.presLabel) : null
+  if (!grupo) return res.status(400).json({ error: "Falta el grupo" })
+  if (sinPermisoPrecios(req, res)) return
+  if (!(precio > 0)) return res.status(400).json({ error: "El precio tiene que ser mayor a 0" })
+  try {
+    const miembros = await miembrosDe(grupo)
+    if (!miembros.length) return res.status(404).json({ error: "Ese grupo no tiene productos" })
+    const hechos = [], sinPresentacion = []
+    for (const p of miembros) {
+      const r = await aplicarPrecio(p, { presId, presLabel, mayoreo, precio, por: quienCambia(req) })
+      if (r) hechos.push({ sku: String(p.Codigo).padStart(4, "0"), antes: r.antes, preciosActualizados: r.marcas })
+      else sinPresentacion.push(p.Descripcion)
     }
+    res.json({ ok: true, precio, actualizados: hechos, sinPresentacion })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
 
-    const marca = {
-      fecha: fechaNegocio(), hora: horaNegocio(),
-      por: req.usuario?.nombre || req.usuario?.email || String(req.body?.por ?? ""),
-      antes, nuevo: precio,
+// Medida nueva dentro de un grupo (las que no tenían código): se copia un
+// producto del grupo —tipo, presentaciones y precios— con su propio código e
+// inventario, que arranca en 100 por sucursal como lo registrado desde Ventas.
+app.post("/api/grupos/medida", exigeNivel("gerente"), async (req, res) => {
+  const grupo = nombreGrupo(req.body?.grupo)
+  const nombre = String(req.body?.nombre ?? "").replace(/\s+/g, " ").trim()
+  if (!grupo || nombre.length < 2) return res.status(400).json({ error: "Falta el grupo o el nombre" })
+  try {
+    const miembros = await miembrosDe(grupo)
+    const base = miembros.find(p => String(p.Codigo) === String(parseInt(req.body?.basadoEn, 10))) ?? miembros[0]
+    if (!base) return res.status(404).json({ error: "Ese grupo no tiene productos para copiar" })
+    if (miembros.some(p => String(p.Descripcion).trim().toLowerCase() === nombre.toLowerCase())) {
+      return res.status(409).json({ error: "Ya hay un producto con ese nombre en el grupo" })
     }
-    let marcas = {}
-    try { if (p[COL_PRECIOS_ACT]) marcas = JSON.parse(p[COL_PRECIOS_ACT]) } catch {}
-    marcas[llavePrecio(presId, mayoreo)] = marca
-
-    // El precio es lo importante: si la marca no se puede guardar (columna
-    // que no existe y no se pudo crear), el precio se guarda de todos modos.
-    let conMarca = await asegurarColPrecios()
-    if (conMarca) {
-      try { await nocoPatch(T.productos, { ...update, [COL_PRECIOS_ACT]: JSON.stringify(marcas) }) }
-      catch (err) {
-        console.warn(`Precio sin marca (${err.message})`)
-        columnasListas.delete(`${T.productos}:${COL_PRECIOS_ACT}`)
-        conMarca = false
-      }
-    }
-    if (!conMarca) await nocoPatch(T.productos, update)
-
-    res.json({ ok: true, precio, antes, marca: conMarca ? marca : null, preciosActualizados: conMarca ? marcas : null })
+    const todos = await nocoGet(T.productos)
+    const codigo = todos.reduce((m, p) => Math.max(m, parseInt(p.Codigo, 10) || 0), 0) + 1
+    const prod = await nocoPost(T.productos, {
+      Descripcion: nombre, Tipo: base.Tipo ?? "", Unidad: base.Unidad ?? "", Marca: base.Marca ?? "",
+      Stock_Minimo: base.Stock_Minimo || 5, Costo: base.Costo || 0, Precio: base.Precio || 0,
+      Facturable: base.Facturable !== false, PiezasPorUnidad: base.PiezasPorUnidad || 1,
+      Presentaciones: JSON.stringify(presDe(base).map(x => ({ ...x, codigoBarras: "" }))),
+    })
+    await nocoPatch(T.productos, {
+      Id: prod.Id, Codigo: codigo, CodigoBarras: String(codigo).padStart(4, "0"),
+      Proveedor: base.Proveedor || "", PrecioMayoreo: base.PrecioMayoreo || 0,
+    })
+    if (await asegurarColGrupo()) await nocoPatch(T.productos, { Id: prod.Id, [COL_GRUPO]: nombreGrupo(base[COL_GRUPO]) })
+    // El inventario va en la unidad base: piezas, o gramos en lo que se vende por
+    // peso (bolsas), donde "100" son 100 kg para que no salga sin existencia
+    const porPeso = presDe(base).some(x => x.nivel === "gramo" || x.nivel === "kilo")
+    const ini = porPeso ? 100000 : 100
+    const stockRow = await nocoPost(T.stock, { Descripcion: nombre, Centro: ini, Repostero: ini, Bodega: ini, Total: ini * 3 })
+    await nocoPatch(T.stock, { Id: stockRow.Id, Producto_Codigo: codigo })
+    res.json({ ok: true, id: prod.Id, sku: String(codigo).padStart(4, "0"), stockInicial: ini, porPeso })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
@@ -1262,8 +1360,8 @@ app.post("/api/catalogo", async (req, res) => {
       Proveedor: proveedor || "",
       InvMaximo: Number(invMaximo) || 0,
     })
-    if (limpiarMedidas(req.body.medidas).length && await asegurarColumna(T.productos, "Medidas", "LongText")) {
-      await nocoPatch(T.productos, { Id: prod.Id, Medidas: JSON.stringify(limpiarMedidas(req.body.medidas)) })
+    if (nombreGrupo(req.body.grupo) && await asegurarColGrupo()) {
+      await nocoPatch(T.productos, { Id: prod.Id, [COL_GRUPO]: nombreGrupo(req.body.grupo) })
     }
 
     const stockRow = await nocoPost(T.stock, {

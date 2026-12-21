@@ -7,7 +7,7 @@ import PresPicker, { AbrirCajaModal, CartItemPreciosModal } from "../components/
 import { TilesSkeleton } from "../components/Skeleton"
 import Select from "../components/Select"
 import { SUCURSALES, TIPOS_CONFIG } from "../data"
-import { getCatalogo, postNota, crearBorrador, confirmarNota, cancelarBorrador, getClientes, postAbrirCaja, printFolio, getPromos, guardarItemsBorrador, getStockComprometido, actualizarPrecio, getPerfil } from "../api"
+import { getCatalogo, postNota, crearBorrador, confirmarNota, cancelarBorrador, getClientes, postAbrirCaja, printFolio, getPromos, guardarItemsBorrador, getStockComprometido, actualizarPrecio, getPerfil, precioGrupo } from "../api"
 import PrecioEditable, { NubeActualizado } from "../components/PrecioEditable"
 import ProductoLibre from "../components/ProductoLibre"
 import { puedeEditarPrecios } from "../../shared/roles"
@@ -76,7 +76,6 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
 
   // Selector de presentación
   const [presModal, setPresModal] = useState(null)
-  const [medidaModal, setMedidaModal] = useState(null)   // producto-grupo esperando medida
 
   // Abrir caja
   const [cajaModal, setCajaModal] = useState(null) // { producto, pres, cajaLevel }
@@ -215,7 +214,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
         const raw = search.trim()
         const porCodigo = (p.codigoBarras && p.codigoBarras === raw)
           || (Array.isArray(p.presentaciones) && p.presentaciones.some(pr => pr.codigoBarras && pr.codigoBarras === raw))
-        if (!porCodigo && !coincide(search, p.name, p.sku, (p.medidas ?? []).join(" "))) return false
+        if (!porCodigo && !coincide(search, p.name, p.sku)) return false
       }
       return true
     }), [productos, search, cat])
@@ -282,14 +281,13 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     const factor    = pres ? (pres.factor ?? 1) : (p.piezasPorUnidad ?? 1)
     const label     = pres ? (pres.presLabel ?? pres.label) : (p.unidad || "Pieza")
     const presId    = pres ? pres.id + (esMayoreo ? "_may" : "") : "pieza"
-    const medida    = p._medida ?? null
-    const key       = p.sku + "__" + presId + (medida ? "__" + medida : "")
+    const key       = p.sku + "__" + presId
 
     setCart(c => {
       const ex = c.find(it => it.key === key)
       if (ex) return c.map(it => it.key === key ? { ...it, qty: it.qty + 1 } : it)
       return [...c, {
-        key, sku: p.sku, name: medida ? `${p.name} · ${medida}` : p.name, medida,
+        key, sku: p.sku, name: p.name,
         presId, presLabel: label, precio, factor,
         precioRef: precioMenudeo(p, factor),
         nivel: pres?.nivel ?? "pieza",
@@ -359,9 +357,6 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   const disponibleDe = (p) => Math.max(0, (p.stock?.[suc] ?? 0) - (comprometido[p.sku] ?? 0))
 
   const handleProductoClick = (p) => {
-    // Grupo de medidas: primero cuál medida, luego el flujo normal. La medida
-    // viaja pegada al producto (_medida) hasta que entra a la nota.
-    if (p.medidas?.length && !p._medida) { setMedidaModal(p); return }
     const pres    = (p.presentaciones || [])
     const agotado = disponibleDe(p) <= 0
 
@@ -563,13 +558,12 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     const factor    = nuevaPres.factor ?? 1
     const label     = nuevaPres.presLabel ?? nuevaPres.label
     const presId    = nuevaPres.id + (esMayoreo ? "_may" : "")
-    const medida    = item.medida ?? null
-    const key       = producto.sku + "__" + presId + (medida ? "__" + medida : "")
+    const key       = producto.sku + "__" + presId
     setCart(c => {
       const ex = c.find(it => it.key === key)
       if (ex) return c.map(it => it.key === key ? { ...it, qty: it.qty + qty } : it)
       return [...c, {
-        key, sku: producto.sku, name: medida ? `${producto.name} · ${medida}` : producto.name, medida,
+        key, sku: producto.sku, name: producto.name,
         presId, presLabel: label, precio, factor,
         precioRef: precioMenudeo(producto, factor),
         nivel: nuevaPres?.nivel ?? "pieza",
@@ -586,7 +580,13 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
 
   // Corregir el precio en la nota lo corrige en el catálogo: los precios se
   // van poniendo al día conforme se vende.
-  const guardarPrecio = async (it, nuevo) => {
+  const grupoDe = (it) => {
+    const g = String(productos.find(p => p.sku === it.sku)?.grupo ?? "").trim()
+    if (!g) return null
+    return { nombre: g, total: productos.filter(p => String(p.grupo ?? "").trim().toLowerCase() === g.toLowerCase()).length }
+  }
+
+  const guardarPrecio = async (it, nuevo, opciones = {}) => {
     if (it.tipo === "libre") {   // no hay catálogo que actualizar: solo esta nota
       setCart(c => c.map(x => x.key === it.key ? { ...x, precio: nuevo } : x))
       return
@@ -595,6 +595,22 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     if (!prod) return
     const presId  = it.presId === "pieza" ? null : String(it.presId).replace(/_may$/, "")
     const mayoreo = !!it.esMayoreo
+    const grupo = opciones.todoGrupo ? String(prod.grupo ?? "").trim() : ""
+    if (grupo) {
+      try {
+        const presLabel = presId ? (prod.presentaciones.find(x => String(x.id) === presId)?.label ?? it.presLabel) : null
+        const r = await precioGrupo({ grupo, presId, presLabel, mayoreo, precio: nuevo, por: user?.name ?? "" })
+        const skus = new Set(r.actualizados.map(x => x.sku))
+        setCart(c => c.map(x => skus.has(x.sku) && x.presId === it.presId ? { ...x, precio: r.precio } : x))
+        getCatalogo().then(setProductos).catch(() => {})
+        const faltan = r.sinPresentacion?.length ? ` (${r.sinPresentacion.length} no tienen ${it.presLabel})` : ""
+        addToast({ kind: "ok", msg: `${grupo}: ${it.presLabel} → ${fmtMoney(r.precio)} en ${skus.size} productos${faltan}` })
+      } catch (err) {
+        addToast({ kind: "err", msg: `No se guardó el precio del grupo: ${err.message}` })
+        throw err
+      }
+      return
+    }
     try {
       const r = await actualizarPrecio(prod._id, { presId, mayoreo, precio: nuevo, por: user?.name ?? "" })
       const campo = mayoreo ? "precioMayoreo" : "precio"
@@ -897,21 +913,6 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
         </div>
       </Modal>
 
-      <Modal
-        open={!!medidaModal}
-        onClose={() => setMedidaModal(null)}
-        title={medidaModal ? `${medidaModal.name} · ¿qué medida?` : ""}
-      >
-        <div className="medidas-grid">
-          {(medidaModal?.medidas ?? []).map(m => (
-            <button key={m} className="btn btn-default medida-btn"
-              onClick={() => { const p = medidaModal; setMedidaModal(null); handleProductoClick({ ...p, _medida: m }) }}>
-              {m}
-            </button>
-          ))}
-        </div>
-      </Modal>
-
       {presModal && (
         <PresPicker
           producto={presModal} suc={suc} cart={cart}
@@ -1047,7 +1048,6 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                         : precioMostrar > 0 ? fmtMoney(precioMostrar) : <span style={{ fontSize: 11, opacity: .5 }}>Sin precio</span>
                       }
                     </div>
-                    {p.medidas?.length > 0 && <div className="stock-low" style={{ color: "var(--text-muted)", fontSize: 10 }}>{p.medidas.length} medidas · {p.medidas[0]} a {p.medidas[p.medidas.length - 1]}</div>}
                     {pres.length > 1 && <div className="stock-low" style={{ color: "var(--text-muted)", fontSize: 10 }}>Toca para elegir presentación</div>}
                     {!p.facturable && <div className="stock-low" style={{ color: "var(--text-muted)" }}>Sin factura</div>}
                     {low && <div className="stock-low">⚠ Stock bajo</div>}
@@ -1138,7 +1138,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                           <input type="number" min="1" value={it.qty} onChange={e => setQty(it.key, parseInt(e.target.value) || 0)} />
                           <button onClick={() => incrementQty(it.key)}>+</button>
                         </div>
-                        <PrecioEditable precio={it.precio} marca={marcaDe(it)} editable={editaPrecios || it.tipo === "libre"} onGuardar={n => guardarPrecio(it, n)} />
+                        <PrecioEditable precio={it.precio} marca={marcaDe(it)} editable={editaPrecios || it.tipo === "libre"} grupo={it.tipo === "libre" ? null : grupoDe(it)} onGuardar={(n, o) => guardarPrecio(it, n, o)} />
                       </div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>

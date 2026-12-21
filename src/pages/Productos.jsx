@@ -11,11 +11,11 @@ import Select from "../components/Select"
 import AjusteStock from "../components/AjusteStock"
 import CampoImagen from "../components/CampoImagen"
 import { coincide } from "../buscar"
+import GruposPanel from "../components/GruposPanel"
 
 const emptyForm = {
   sku: "", tipo: "", name: "", marca: "", min: 5,
-  costo: "", facturable: true, proveedor: "", invMaximo: "", codigoBarras: "",
-  medidas: "",
+  costo: "", facturable: true, proveedor: "", invMaximo: "", codigoBarras: "", grupo: "",
 }
 
 // Genera un id único para presentaciones adicionales (multiPaq)
@@ -48,6 +48,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
   // Vendidos sin código que esperan darse de alta (ver Ventas › Sin código)
   const [pendientes, setPendientes] = useState([])
   const [verPendientes, setVerPendientes] = useState(true)
+  const [verGrupos, setVerGrupos] = useState(false)
   const [registrando, setRegistrando] = useState(null)   // pendiente que se está dando de alta
   const registrandoRef = useRef(null)
   useEffect(() => { registrandoRef.current = registrando }, [registrando])
@@ -98,7 +99,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
       min: p.min, costo: p.costo || "", facturable: p.facturable !== false,
       proveedor: p.proveedor || "", invMaximo: p.invMaximo || "",
       codigoBarras: p.codigoBarras || "",
-      medidas: (p.medidas ?? []).join(", "),
+      grupo: p.grupo || "",
     })
     const pres = Array.isArray(p.presentaciones) && p.presentaciones.length
       ? p.presentaciones.map(x => ({
@@ -187,6 +188,12 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
     return [{ id: "all", name: "Todos" }, ...[...set]
       .map((t) => ({ id: t, name: tipoLabel(t, TIPOS_CONFIG) }))
       .sort((a, b) => a.name.localeCompare(b.name, "es"))]
+  }, [productos])
+
+  const gruposNombres = useMemo(() => {
+    const m = new Map()
+    for (const p of productos) { const g = String(p.grupo ?? "").trim(); if (g && !m.has(g.toLowerCase())) m.set(g.toLowerCase(), g) }
+    return [...m.values()].sort((a, b) => a.localeCompare(b, "es"))
   }, [productos])
 
   const filtered = useMemo(() =>
@@ -353,7 +360,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
         proveedor: form.proveedor || "",
         invMaximo: form.invMaximo ? Number(form.invMaximo) : 0,
         codigoBarras: form.codigoBarras?.trim() || "",
-        medidas: String(form.medidas ?? "").split(/[,\n]/).map(x => x.trim()).filter(Boolean),
+        grupo: form.grupo?.trim() || "",
         presentaciones: presPayload,
         // precio legacy = primera presentación activa con factor > 0
         precio: presActivas.find(p => p.factor)?.precio ? parseFloat(presActivas.find(p => p.factor).precio) : 0,
@@ -419,9 +426,14 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
           })), "catalogo.csv")}>
             <Icon name="download" size={13} /> Exportar CSV
           </button>
+          <button className={`btn btn-sm ${verGrupos ? "btn-wine" : "btn-default"}`} onClick={() => setVerGrupos(v => !v)} aria-pressed={verGrupos}>
+            <Icon name="box" size={13} /> Grupos{gruposNombres.length ? ` (${gruposNombres.length})` : ""}
+          </button>
           <button className="btn btn-wine btn-sm" onClick={openNew}><Icon name="plus" size={13} /> Nuevo producto</button>
         </div>
       </div>
+
+      {verGrupos && <GruposPanel productos={productos} addToast={addToast} onCambio={cargar} onEditar={openEdit} />}
 
       {pendientes.length > 0 && (
         <div className="card pendientes-registro" style={{ marginBottom: 16 }}>
@@ -735,17 +747,6 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
               )}
             </div>
             <div className="form-row" style={{ gridColumn: "1/-1" }}>
-              <label>Medidas del grupo <span className="muted" style={{ fontWeight: 400 }}>(opcional)</span></label>
-              <input
-                value={form.medidas}
-                onChange={setF("medidas")}
-                placeholder="Ej. 15x25, 20x30, 25x35, 30x40"
-              />
-              <span style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 2 }}>
-                Para varias medidas con el mismo precio. Al vender se elige la medida; el precio y el inventario son de este producto.
-              </span>
-            </div>
-            <div className="form-row" style={{ gridColumn: "1/-1" }}>
               <label>Imagen</label>
               <CampoImagen
                 productoId={editing?._id ?? null}
@@ -762,6 +763,11 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
               />
             </div>
             <div className="form-row"><label>Marca</label><input value={form.marca} onChange={setF("marca")} /></div>
+            <div className="form-row">
+              <label>Grupo <span className="muted" style={{ fontWeight: 400 }}>(opcional: productos que valen lo mismo)</span></label>
+              <input list="grupos-existentes" value={form.grupo} onChange={setF("grupo")} placeholder="Sin grupo" />
+              <datalist id="grupos-existentes">{gruposNombres.map(g => <option key={g} value={g} />)}</datalist>
+            </div>
             <div className="form-row"><label>Proveedor</label><input value={form.proveedor} onChange={setF("proveedor")} placeholder="Nombre del proveedor" /></div>
             <div className="form-row"><label>Stock mínimo</label><input type="number" value={form.min} onChange={setF("min")} /></div>
             <div className="form-row"><label>Stock máximo</label><input type="number" value={form.invMaximo} onChange={setF("invMaximo")} placeholder="0 = sin límite" /></div>

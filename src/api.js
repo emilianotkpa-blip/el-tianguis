@@ -89,6 +89,10 @@ export const actualizarPrecio   = (id, b)  => apiFetch(`/api/catalogo/${id}/prec
 // Productos vendidos sin código, pendientes de darse de alta
 export const getProductosPendientes = ()  => apiFetch("/api/productos-pendientes")
 export const resolverPendiente      = (b) => apiFetch("/api/productos-pendientes/resolver", json(b))
+// Grupos: productos con su propio código e inventario que comparten precio
+export const asignarGrupo = (b) => apiFetch("/api/grupos/asignar", json(b))
+export const precioGrupo  = (b) => apiFetch("/api/grupos/precio", json(b))
+export const medidaGrupo  = (b) => apiFetch("/api/grupos/medida", json(b))
 export const postProducto       = (b)      => apiFetch("/api/catalogo", json(b))
 export const deleteProducto     = (id)     => apiFetch(`/api/catalogo/${id}`, { method: "DELETE" })
 // La foto viaja ya reducida en el navegador (ver CampoImagen)

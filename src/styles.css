@@ -4643,6 +4643,40 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
   background: none; border: 0; padding: 0; cursor: pointer; text-align: left; color: var(--text);
 }
 
-/* Ventas › elegir medida de un grupo */
-.medidas-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px; }
-.medida-btn { height: 52px; font-size: 15px; font-weight: 700; font-family: var(--font-mono); }
+/* Productos › Grupos */
+.grupos-cabeza { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.pend-titulo-texto { margin: 0 0 4px; font-size: var(--fs-md); }
+.grupos-nuevo { display: flex; gap: 6px; flex-wrap: wrap; }
+.grupos-nuevo input { min-width: 260px; }
+.grupos-lista { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.grupo { border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg-elev); }
+.grupo.abierto { border-color: var(--border-strong); }
+.grupo-fila {
+  display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px;
+  background: none; border: 0; cursor: pointer; text-align: left; color: var(--text); flex-wrap: wrap;
+}
+.grupo-precio-resumen { margin-left: auto; font-family: var(--font-mono); font-size: var(--fs-sm); color: var(--text-muted); }
+.grupo-cuerpo { padding: 0 12px 12px; display: flex; flex-direction: column; gap: 12px; }
+.grupo-sub { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin-bottom: 6px; }
+.grupo-precios { background: var(--bg-sunken); border-radius: var(--radius-sm); padding: 10px; }
+.grupo-precio-fila { display: grid; grid-template-columns: minmax(90px, 140px) 1fr 110px auto; gap: 8px; align-items: center; padding: 4px 0; }
+.grupo-pres { font-weight: 600; }
+.grupo-precios-celda { display: flex; flex-wrap: wrap; gap: 4px 10px; font-size: var(--fs-sm); color: var(--text-muted); }
+.grupo-acciones { white-space: nowrap; text-align: right; }
+.grupo-agregar { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.grupo-buscar { position: relative; }
+.grupo-buscar input, .grupo-medida input { width: 100%; }
+.grupo-medida { display: flex; gap: 6px; }
+.grupo-sugerencias {
+  position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px);
+  background: var(--bg-elev); border: 1px solid var(--border-strong); border-radius: var(--radius-sm);
+  display: flex; flex-direction: column; max-height: 260px; overflow: auto; box-shadow: 0 8px 24px rgba(0,0,0,.12);
+}
+.grupo-sugerencias button { background: none; border: 0; text-align: left; padding: 8px 10px; cursor: pointer; color: var(--text); }
+.grupo-sugerencias button:hover { background: var(--bg-sunken); }
+@media (max-width: 760px) {
+  .grupo-precio-fila { grid-template-columns: 1fr 1fr; }
+  .grupo-agregar { grid-template-columns: 1fr; }
+  .grupo-medida { flex-direction: column; }
+}
+.precio-grupo { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); color: var(--text-muted); margin-left: 6px; white-space: nowrap; cursor: pointer; }

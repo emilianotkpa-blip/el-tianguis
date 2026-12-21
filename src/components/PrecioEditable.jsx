@@ -32,8 +32,11 @@ export function NubeActualizado({ marca, size = 16 }) {
 
 // El precio de una línea de la nota: se toca y se corrige. Lo que se guarda es
 // el precio nuevo del catálogo, no un descuento de esta venta.
-export default function PrecioEditable({ precio, marca, onGuardar, editable = true }) {
+// grupo = { nombre, total }: si el producto está en un grupo, se ofrece
+// aplicar el precio a todo el grupo de una vez.
+export default function PrecioEditable({ precio, marca, onGuardar, editable = true, grupo = null }) {
   const [editando, setEditando] = useState(false)
+  const [todoGrupo, setTodoGrupo] = useState(false)
   const [valor, setValor] = useState("")
   const [guardando, setGuardando] = useState(false)
   const inputRef = useRef(null)
@@ -43,16 +46,17 @@ export default function PrecioEditable({ precio, marca, onGuardar, editable = tr
   const abrir = (e) => {
     e.stopPropagation()
     setValor(precio > 0 ? String(precio) : "")
+    setTodoGrupo(false)
     setEditando(true)
   }
 
   const guardar = async () => {
     const n = Math.round(parseFloat(String(valor).replace(",", ".")) * 100) / 100
     if (!(n > 0)) return
-    if (n === precio) { setEditando(false); return }
+    if (n === precio && !todoGrupo) { setEditando(false); return }
     setGuardando(true)
     try {
-      await onGuardar(n)
+      await onGuardar(n, { todoGrupo: !!(grupo && todoGrupo) })
       setEditando(false)
     } catch {
       // el aviso lo da quien guarda; el campo se queda abierto para reintentar
@@ -100,6 +104,12 @@ export default function PrecioEditable({ precio, marca, onGuardar, editable = tr
       <button type="button" className="precio-cancelar" onClick={() => setEditando(false)} disabled={guardando} title="Cancelar">
         <Icon name="x" size={12} />
       </button>
+      {grupo && grupo.total > 1 && (
+        <label className="precio-grupo" title={`Aplicar este precio a los ${grupo.total} productos de ${grupo.nombre}`}>
+          <input type="checkbox" checked={todoGrupo} disabled={guardando} onChange={e => { setTodoGrupo(e.target.checked); inputRef.current?.focus() }} />
+          Todo el grupo ({grupo.total})
+        </label>
+      )}
     </span>
   )
 }
