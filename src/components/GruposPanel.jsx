@@ -99,6 +99,9 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
   const [listos, setListos] = useState([])
   const [recien, setRecien] = useState([])         // ids que acaban de entrar: llegan animados a la tabla
   const finNube = useRef(null)
+  const tablaRef = useRef(null)
+  // Sacar animado: la fila vuela a una nube y en el camino se vuelve basura
+  const [sacando, setSacando] = useState(null)     // { p, x, y, w, h, cx, cy }
 
   // Presentaciones del grupo: la unión por nombre; el precio "actual" es el
   // que tienen todos, o "varios" si no coinciden
@@ -171,7 +174,18 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
     setTimeout(() => setRecien([]), 3200)
   }
 
-  const sacar = (p) => correr(() => asignarGrupo({ grupo: "", ids: [p._id] }), `${p.name} salió del grupo`)
+  const sacar = async (p, ev) => {
+    if (sacando || fase !== "idle") return
+    const caja = tablaRef.current?.getBoundingClientRect()
+    const fila = ev?.currentTarget?.closest("tr")?.getBoundingClientRect()
+    if (reduce || !caja || !fila) return correr(() => asignarGrupo({ grupo: "", ids: [p._id] }), `${p.name} salió del grupo`)
+    setOcupado(true)
+    setSacando({ p, x: fila.left - caja.left, y: fila.top - caja.top, w: fila.width, h: fila.height, cx: caja.width - 56, cy: 20 })
+    const guardar = asignarGrupo({ grupo: "", ids: [p._id] }).then(() => true, (e) => { addToast({ kind: "err", msg: `No se sacó ${p.name}: ${e.message}` }); return false })
+    const [ok] = await Promise.all([guardar, espera(2900)])
+    if (ok) await onCambio?.()
+    setSacando(null); setOcupado(false)
+  }
 
   const aplicar = (c) => {
     const precio = Math.round(parseFloat(String(precios[clave(c.label)] ?? "").replace(",", ".")) * 100) / 100
@@ -216,7 +230,8 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
             </div>
           )}
 
-          <div className="grupo-tabla-envoltura">
+          <div className="grupo-tabla-envoltura" ref={tablaRef}>
+            <AnimatePresence>{sacando && <SacarANube key={sacando.p._id} {...sacando} />}</AnimatePresence>
             <AnimatePresence>
               {recien.length > 0 && (
                 <motion.div className="grupo-nube-tabla" key="nube-tabla"
@@ -237,10 +252,10 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
                 {miembros.map(p => {
                   const i = recienIdx(p)
                   return (
-                    <motion.tr key={p._id} className={i >= 0 ? "grupo-fila-nueva" : ""}
+                    <motion.tr key={p._id} layout="position" className={[i >= 0 ? "grupo-fila-nueva" : "", sacando?.p._id === p._id ? "grupo-fila-saliendo" : ""].join(" ").trim()}
                       initial={i >= 0 ? { opacity: 0, y: -16 } : false}
                       animate={{ opacity: 1, y: 0 }}
-                      transition={{ duration: 0.45, ease: EASE_OUT, delay: i >= 0 ? 0.35 + Math.min(i, 20) * 0.06 : 0 }}>
+                      transition={{ duration: 0.45, ease: EASE_OUT, delay: i >= 0 ? 0.35 + Math.min(i, 20) * 0.06 : 0, layout: { duration: 0.45, ease: EASE_IN_OUT } }}>
                       <td data-label="Código" className="mono">{p.sku}</td>
                       <td data-label="Producto">{p.name}</td>
                       <td data-label="Centro" className="num">{fmtNum(stock(p).centro ?? 0)}</td>
@@ -251,7 +266,7 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
                       </td>
                       <td className="grupo-acciones">
                         <button className="btn btn-ghost btn-sm" onClick={() => onEditar?.(p)} title="Cambiar solo este producto">Editar</button>
-                        <button className="btn btn-ghost btn-sm" disabled={ocupado} onClick={() => sacar(p)} title="Sacar del grupo (no se borra)">Sacar</button>
+                        <button className="btn btn-ghost btn-sm" disabled={ocupado || !!sacando} onClick={(e) => sacar(p, e)} title="Sacar del grupo (no se borra)">Sacar</button>
                       </td>
                     </motion.tr>
                   )
@@ -409,6 +424,72 @@ function SubidaNube({ items, onFin, reduce }) {
             </motion.div>
           </motion.div>
         ))}
+      </div>
+    </div>
+  )
+}
+
+// La fila que se saca se despega, vuela en arco a la nube y en el camino se
+// encoge hasta volverse un bote de basura; la nube se la traga, rebota,
+// dibuja un "−" y se va flotando.
+function SacarANube({ p, x, y, w, h, cx, cy }) {
+  const tx = cx - 22, ty = cy - 22
+  // arco: sube un poco por encima de la línea recta entre la fila y la nube
+  const midX = (x + w / 2 + cx) / 2, midY = Math.max(-10, Math.min(y, ty) + (y - ty) * 0.25 - 30)
+  const T = [0, 0.2, 0.55, 0.85, 1]
+  const vuelo = { duration: 1.7, times: T, ease: "easeInOut" }
+  const [paso, setPaso] = useState("llega")      // llega | traga | sale
+  useEffect(() => {
+    const t = [setTimeout(() => setPaso("traga"), 1550), setTimeout(() => setPaso("sale"), 2450)]
+    return () => t.forEach(clearTimeout)
+  }, [])
+  return (
+    <div className="sacar-escena" aria-hidden="true">
+      <motion.div className="sacar-fantasma"
+        initial={{ x, y, width: w, height: h, opacity: 1 }}
+        animate={{
+          x: [x, x + 6, midX, tx, tx],
+          y: [y, y - 8, midY, ty, ty],
+          width: [w, Math.min(w, 280), 60, 44, 44],
+          height: [h, 40, 44, 44, 44],
+          rotate: [0, -1.5, 8, -6, 0],
+          scale: [1, 1.03, 1, 0.9, 0],
+          opacity: [1, 1, 1, 1, 0],
+        }}
+        transition={vuelo}>
+        <motion.span className="sacar-rojo" animate={{ opacity: [0, 0, 1, 1, 1] }} transition={vuelo} />
+        <motion.span className="sacar-texto" animate={{ opacity: [1, 1, 0, 0, 0] }} transition={vuelo}>
+          <span className="mono">{p.sku}</span> {p.name}
+        </motion.span>
+        <motion.span className="sacar-bote" animate={{ opacity: [0, 0, 1, 1, 1], scale: [0.4, 0.4, 1, 1.05, 1] }} transition={vuelo}>
+          <Icon name="trash" size={18} />
+        </motion.span>
+      </motion.div>
+
+      <div className="sacar-nube-fila" style={{ top: cy - 22 }}>
+        <motion.div className="sacar-nube"
+          initial={{ opacity: 0, scale: 0.3, y: 8 }}
+          animate={paso === "llega" ? { opacity: 1, scale: 1, y: 0 }
+            : paso === "traga" ? { opacity: 1, scale: [1, 1.22, 0.9, 1.04, 1], y: 0 }
+            : { opacity: 0, scale: 0.9, y: -16 }}
+          transition={paso === "llega" ? { type: "spring", stiffness: 260, damping: 18 }
+            : paso === "traga" ? { duration: 0.55, ease: "easeOut" }
+            : { duration: 0.4, ease: EASE_IN }}>
+          <svg width="56" height="42" viewBox="0 0 64 48">
+            <path d="M18 44h30a12 12 0 0 0 1.6-23.9A17 17 0 0 0 17.2 16 14 14 0 0 0 18 44z"
+              fill="var(--bg-elev)" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" />
+            <motion.path d="M24 31h16" fill="none" stroke="var(--err, #c0392b)" strokeWidth="4.5" strokeLinecap="round"
+              initial={{ pathLength: 0, opacity: 0 }}
+              animate={paso === "llega" ? { pathLength: 0, opacity: 0 } : { pathLength: 1, opacity: 1 }}
+              transition={{ duration: 0.3, ease: EASE_OUT, delay: 0.15 }} />
+          </svg>
+        </motion.div>
+        <motion.span className="sacar-aviso"
+          initial={{ opacity: 0, x: -6 }}
+          animate={paso === "traga" ? { opacity: 1, x: 0 } : { opacity: 0, x: paso === "sale" ? 6 : -6 }}
+          transition={{ duration: 0.3, ease: EASE_OUT, delay: paso === "traga" ? 0.2 : 0 }}>
+          Salió del grupo
+        </motion.span>
       </div>
     </div>
   )

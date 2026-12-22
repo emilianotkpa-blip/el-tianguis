@@ -4742,3 +4742,17 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .grupo-morfo-capa { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
 /* Mismo ancho en "Listos" y bajo la nube: así solo se desplazan, sin estirarse */
 .grupo-bloque-listos .grupo-bloque-lista .grupo-item { max-width: 280px; width: 100%; }
+/* Grupos › sacar: la fila vuela a la nube hecha basura */
+.sacar-escena { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+.sacar-fantasma {
+  position: absolute; left: 0; top: 0; overflow: hidden; display: flex; align-items: center; justify-content: center;
+  background: var(--bg-elev); border: 1px solid var(--border-strong); border-radius: 10px;
+  box-shadow: 0 10px 28px rgba(0,0,0,.16);
+}
+.sacar-rojo { position: absolute; inset: 0; background: rgba(192,57,43,.12); }
+.sacar-texto { position: absolute; left: 14px; right: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); color: var(--text); }
+.sacar-bote { position: relative; display: inline-flex; color: var(--err, #c0392b); }
+.sacar-nube-fila { position: absolute; right: 28px; display: flex; align-items: center; }
+.sacar-nube { color: var(--wine-700); display: flex; }
+.sacar-aviso { position: absolute; right: calc(100% + 6px); padding: 3px 10px; border-radius: 999px; background: var(--bg-elev); border: 1px solid var(--border); font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); white-space: nowrap; }
+.grupo-fila-saliendo { visibility: hidden; }
