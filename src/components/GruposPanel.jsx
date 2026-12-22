@@ -180,7 +180,7 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
     const fila = ev?.currentTarget?.closest("tr")?.getBoundingClientRect()
     if (reduce || !caja || !fila) return correr(() => asignarGrupo({ grupo: "", ids: [p._id] }), `${p.name} salió del grupo`)
     setOcupado(true)
-    setSacando({ p, x: fila.left - caja.left, y: fila.top - caja.top, w: fila.width, h: fila.height, cx: caja.width - 56, cy: 20 })
+    setSacando({ p, x: fila.left - caja.left, y: fila.top - caja.top, w: fila.width, h: fila.height, cx: caja.width - 64, cy: fila.top - caja.top + fila.height / 2 })
     const guardar = asignarGrupo({ grupo: "", ids: [p._id] }).then(() => true, (e) => { addToast({ kind: "err", msg: `No se sacó ${p.name}: ${e.message}` }); return false })
     const [ok] = await Promise.all([guardar, espera(2900)])
     if (ok) await onCambio?.()
@@ -261,8 +261,10 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
                       <td data-label="Centro" className="num">{fmtNum(stock(p).centro ?? 0)}</td>
                       <td data-label="Repostero" className="num">{fmtNum(stock(p).repostero ?? 0)}</td>
                       <td data-label="Bodega" className="num">{fmtNum(stock(p).bodega ?? 0)}</td>
-                      <td data-label="Precios" className="grupo-precios-celda">
-                        {presActivas(p).map(x => <span key={x.id ?? x.label}>{x.label} {fmtMoney(Number(x.precio) || 0)}</span>)}
+                      <td data-label="Precios">
+                        <div className="grupo-precios-celda">
+                          {presActivas(p).map(x => <span key={x.id ?? x.label}>{x.label} {fmtMoney(Number(x.precio) || 0)}</span>)}
+                        </div>
                       </td>
                       <td className="grupo-acciones">
                         <button className="btn btn-ghost btn-sm" onClick={() => onEditar?.(p)} title="Cambiar solo este producto">Editar</button>
@@ -435,7 +437,7 @@ function SubidaNube({ items, onFin, reduce }) {
 function SacarANube({ p, x, y, w, h, cx, cy }) {
   const tx = cx - 22, ty = cy - 22
   // arco: sube un poco por encima de la línea recta entre la fila y la nube
-  const midX = (x + w / 2 + cx) / 2, midY = Math.max(-10, Math.min(y, ty) + (y - ty) * 0.25 - 30)
+  const midX = (x + w / 2 + cx) / 2, midY = ty - 18
   const T = [0, 0.2, 0.55, 0.85, 1]
   const vuelo = { duration: 1.7, times: T, ease: "easeInOut" }
   const [paso, setPaso] = useState("llega")      // llega | traga | sale

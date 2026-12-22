@@ -4752,7 +4752,7 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .sacar-rojo { position: absolute; inset: 0; background: rgba(192,57,43,.12); }
 .sacar-texto { position: absolute; left: 14px; right: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-sm); color: var(--text); }
 .sacar-bote { position: relative; display: inline-flex; color: var(--err, #c0392b); }
-.sacar-nube-fila { position: absolute; right: 28px; display: flex; align-items: center; }
+.sacar-nube-fila { position: absolute; right: 36px; display: flex; align-items: center; }
 .sacar-nube { color: var(--wine-700); display: flex; }
 .sacar-aviso { position: absolute; right: calc(100% + 6px); padding: 3px 10px; border-radius: 999px; background: var(--bg-elev); border: 1px solid var(--border); font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); white-space: nowrap; }
 .grupo-fila-saliendo { visibility: hidden; }
