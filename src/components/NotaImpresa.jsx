@@ -9,7 +9,7 @@ const EMPRESA = {
   tel:      "Tel. 986 863 28 18  ·  Cel. 986 112 51 24",
 }
 
-export default function NotaImpresa({ folio, fecha, hora, cliente, vendedor, sucursal, items, pagos, totals, cambio }) {
+export default function NotaImpresa({ folio, fecha, hora, cliente, vendedor, sucursal, items, pagos, totals, cambio, reimpresion }) {
   // Lo que el cliente se ahorró: por llevar paquete o caja en lugar de piezas
   // sueltas, más lo que le quitaron las reglas de precio. Solo se presume si
   // de verdad hubo ahorro; un "$0.00" en el ticket se ve peor que nada.
@@ -47,6 +47,7 @@ export default function NotaImpresa({ folio, fecha, hora, cliente, vendedor, suc
         <span><strong>Folio:</strong> {folio}</span>
         <span><strong>Fecha:</strong> {fmtFecha(fecha)}{hora ? ` · ${hora}` : ""}</span>
       </div>
+      {reimpresion && <div className="nota-reimpresion">REIMPRESIÓN · {reimpresion}</div>}
       <div style={{ fontSize: 8, marginBottom: 3 }}>
         <strong>Cliente:</strong> {cliente ?? "Mostrador"}{vendedor ? `  ·  Vendedor: ${vendedor}` : ""}
 

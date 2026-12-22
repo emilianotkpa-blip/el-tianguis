@@ -249,7 +249,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     <div className="vr-overlay">
       {notaProps && createPortal(
         <div className="print-nota-wrapper">
-          <NotaImpresa {...notaProps} />
+          {/* Una sola copia: la del cliente */}
           <NotaImpresa {...notaProps} />
         </div>,
         document.body

@@ -2328,19 +2328,112 @@ app.get("/api/caja", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
-// Historial de notas cobradas por rango de tiempo
-// NocoDB no soporta filtros de rango en UpdatedAt, así que filtramos en Node
+// Historial de notas.
+// Gerencia y dirección: cualquier rango de fechas y sucursal, cobradas y
+// canceladas. Cajero y vendedor: solo lo cobrado hoy (en su sucursal si la
+// tiene fija). Se fecha por el momento del cobro (FechaPago); las canceladas
+// no tienen, y van por su última modificación.
+// NocoDB no filtra bien rangos de fecha-hora: se filtra en Node.
+const fechaValida = (f) => /^\d{4}-\d{2}-\d{2}$/.test(String(f ?? ""))
+// Cobradas y canceladas en dos consultas: más sencillo que un filtro "o"
+const notasPorEstado = async (estados, campos = "") =>
+  (await Promise.all(estados.map(e => nocoGet(T.ventas, `&where=(EstadoNota,eq,${e})${campos}`)))).flat()
+const momentoNota = (n) => Date.parse(n.FechaPago || n.UpdatedAt || n.CreatedAt || 0) || 0
 app.get("/api/caja/historial", async (req, res) => {
-  const rango = req.query.rango ?? "1d"
-  const mins  = { "1h": 60, "8h": 480, "1d": 1440, "7d": 10080, "30d": 43200 }
-  const desdeMs = Date.now() - (mins[rango] ?? 1440) * 60000
+  const todo = veEsperadoReq(req)
+  const hoy = fechaNegocio()
+  let desdeMs, hastaMs = Infinity
+  if (fechaValida(req.query.desde) || !todo) {
+    const d = todo ? req.query.desde : hoy
+    const h = todo && fechaValida(req.query.hasta) ? req.query.hasta : d
+    desdeMs = Date.parse(inicioDelDia(d < h ? d : h)); hastaMs = Date.parse(finDelDia(d < h ? h : d))
+  } else {
+    const mins = { "1h": 60, "8h": 480, "1d": 1440, "7d": 10080, "30d": 43200 }
+    desdeMs = Date.now() - (mins[req.query.rango] ?? 1440) * 60000
+  }
+  let sucursal = normalizaSucursal(req.query.sucursal)
+  if (!todo && req.usuario?.sucursalFija) sucursal = normalizaSucursal(req.usuario.sucursal) || sucursal
+  const estado = todo && ["cancelada", "todas"].includes(req.query.estado) ? req.query.estado : "pagada"
   try {
-    const notas = await nocoGet(T.ventas, "&where=(EstadoNota,eq,pagada)&sort=-UpdatedAt")
-    const filtradas = notas.filter(n => {
-      if (!n.UpdatedAt) return false
-      return new Date(n.UpdatedAt).getTime() >= desdeMs
-    })
+    const notas = await notasPorEstado(estado === "todas" ? ["pagada", "cancelada"] : [estado])
+    const filtradas = notas
+      .filter(n => { const t = momentoNota(n); return t >= desdeMs && t < hastaMs })
+      .filter(n => !sucursal || normalizaSucursal(n.Sucursal) === sucursal)
+      .sort((a, b) => momentoNota(b) - momentoNota(a))
     res.json(filtradas)
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// Resumen por día para dirección: ventas, formas de pago, gastos y cortes de
+// cada sucursal en un rango de fechas (máximo 93 días por consulta).
+const diaDeNegocio = (ms) => new Date(ms - 6 * 3600e3).toISOString().slice(0, 10)
+app.get("/api/reportes/dias", exigeNivel("directivo"), async (req, res) => {
+  const hoy = fechaNegocio()
+  const hasta = fechaValida(req.query.hasta) ? req.query.hasta : hoy
+  let desde = fechaValida(req.query.desde) ? req.query.desde : hasta.slice(0, 8) + "01"
+  if (desde > hasta) desde = hasta
+  if ((Date.parse(hasta) - Date.parse(desde)) / 86400e3 > 93) return res.status(400).json({ error: "Elige un rango de máximo 3 meses" })
+  const sucursal = normalizaSucursal(req.query.sucursal)
+  try {
+    const [tid, gid] = await Promise.all([tablaCaja("turnos"), tablaCaja("gastos")])
+    const [notas, turnos, gastos] = await Promise.all([
+      notasPorEstado(["pagada", "cancelada"], "&fields=Id,Folio,Sucursal,Total,Pagos_JSON,FechaPago,UpdatedAt,CreatedAt,EstadoNota"),
+      nocoGet(tid, `&where=(Fecha,gte,exactDate,${desde})~and(Fecha,lte,exactDate,${hasta})`).catch(() => nocoGet(tid, "")),
+      nocoGet(gid, `&where=(Fecha,gte,exactDate,${desde})~and(Fecha,lte,exactDate,${hasta})`).catch(() => nocoGet(gid, "")),
+    ])
+    const dias = new Map()
+    const celda = (fecha, suc) => {
+      const k = fecha + "|" + suc
+      if (!dias.has(k)) dias.set(k, { fecha, sucursal: suc, notas: 0, total: 0, canceladas: 0, metodos: {}, efectivo: 0, gastos: 0, turnos: [] })
+      return dias.get(k)
+    }
+    const enRango = (f) => f >= desde && f <= hasta
+    const desdeMs = Date.parse(inicioDelDia(desde)), hastaMs = Date.parse(finDelDia(hasta))
+    for (const n of notas) {
+      const suc = normalizaSucursal(n.Sucursal)
+      if (!suc || (sucursal && suc !== sucursal)) continue
+      const t = momentoNota(n)
+      if (!(t >= desdeMs && t < hastaMs)) continue
+      const c = celda(diaDeNegocio(t), suc)
+      if (n.EstadoNota === "cancelada") { c.canceladas++; continue }
+      const total = Number(n.Total) || 0
+      c.notas++; c.total += total
+      // Lo cobrado por forma de pago, sin el cambio (el cambio sale del efectivo)
+      const pagos = jsonDe(n.Pagos_JSON, [])
+      const ef = efectivoDeNota(n)
+      c.efectivo += ef
+      let resto = total - ef
+      for (const p of pagos) {
+        const m = String(p?.metodo || "Efectivo")
+        if (m.toLowerCase() === "efectivo") continue
+        const monto = Math.min(Number(p.monto) || 0, Math.max(0, resto))
+        resto -= monto
+        c.metodos[m] = (c.metodos[m] || 0) + monto
+      }
+      if (ef > 0) c.metodos.Efectivo = (c.metodos.Efectivo || 0) + ef
+    }
+    for (const g of gastos) {
+      const suc = normalizaSucursal(g.Sucursal)
+      if (g.Anulado || !suc || (sucursal && suc !== sucursal) || !enRango(String(g.Fecha))) continue
+      celda(String(g.Fecha), suc).gastos += Number(g.Monto) || 0
+    }
+    for (const t of turnos) {
+      const suc = normalizaSucursal(t.Sucursal)
+      if (!suc || (sucursal && suc !== sucursal) || !enRango(String(t.Fecha))) continue
+      const p = turnoPublico(t)
+      celda(String(t.Fecha), suc).turnos.push({
+        id: p.id, estado: p.estado, tipo: p.tipoCierre, abrioPor: p.abrioPor, abrioHora: p.abrioHora,
+        cerroPor: p.cerroPor, recibioPor: p.recibioPor, cerroHora: p.cerroHora, fondoInicial: p.fondoInicial,
+        retirado: p.retirado, totalDejado: p.totalDejado, totalGastos: p.totalGastos,
+        efectivoEsperado: p.efectivoEsperado, diferencia: p.diferencia,
+      })
+    }
+    const lista = [...dias.values()].map(c => ({
+      ...c, total: dinero(c.total), efectivo: dinero(c.efectivo), gastos: dinero(c.gastos),
+      metodos: Object.fromEntries(Object.entries(c.metodos).map(([k, v]) => [k, dinero(v)])),
+      turnos: c.turnos.sort((a, b) => String(a.abrioHora).localeCompare(String(b.abrioHora))),
+    })).sort((a, b) => b.fecha.localeCompare(a.fecha) || a.sucursal.localeCompare(b.sucursal))
+    res.json({ desde, hasta, sucursal: sucursal ?? "todas", dias: lista })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 

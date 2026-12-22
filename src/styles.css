@@ -5108,3 +5108,48 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .vr-tile { min-height: 100px; }
 .vr-tile > * { flex-shrink: 0; }
 .vr-grid { grid-auto-rows: minmax(100px, auto); }
+
+/* ── Historial de ventas ─────────────────────────────── */
+.hv { display: flex; flex-direction: column; gap: 14px; }
+.hv-filtros { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.hv-filtros .range-toggle button { display: inline-flex; align-items: center; gap: 5px; }
+.hv-fechas { display: flex; align-items: center; gap: 6px; }
+.hv-fechas input { padding: 6px 8px; font-size: 13px; }
+.hv-buscar { min-width: 220px; flex: 1; max-width: 320px; }
+.hv-solo-hoy { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text-muted); }
+.hv-totales { display: flex; flex-wrap: wrap; gap: 10px; }
+.hv-total-grande, .hv-metodo { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 14px;
+  background: var(--bg-elev); border: 1px solid var(--border); box-shadow: var(--shadow-sm); }
+.hv-total-grande { flex-direction: column; align-items: flex-start; gap: 2px; min-width: 200px;
+  border-left: 4px solid var(--wine-500); }
+.hv-total-grande span { font-size: 12px; color: var(--text-muted); }
+.hv-total-grande strong { font-family: var(--font-mono); font-size: 22px; color: var(--wine-700); }
+[data-theme="dark"] .hv-total-grande strong { color: var(--gold-500); }
+.hv-metodo { font-size: 13px; color: var(--text-muted); }
+.hv-metodo strong { font-family: var(--font-mono); color: var(--text); font-size: 15px; }
+.hv-cuerpo { display: grid; gap: 16px; align-items: start; }
+.hv-vacio { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 48px; color: var(--text-muted); }
+.hv-pagos { display: inline-flex; gap: 6px; color: var(--text-muted); }
+.hv-cancelada td { opacity: .55; text-decoration: line-through; }
+.hv-cancelada td:nth-child(6) { text-decoration: none; opacity: 1; }
+.hv-detalle { position: sticky; top: 12px; }
+.hv-linea { display: grid; grid-template-columns: 1fr auto 90px; gap: 10px; align-items: center; padding: 6px 0; font-size: 13px;
+  border-bottom: 1px solid var(--border); }
+.hv-linea strong, .hv-linea > span:last-child { text-align: right; font-family: var(--font-mono); }
+.hv-linea span:first-child { display: inline-flex; align-items: center; gap: 6px; }
+.hv-linea-total { font-size: 15px; border-bottom: 2px solid var(--border-strong); }
+.hv-dias td, .hv-dias th { white-space: nowrap; }
+.hv-cortes { display: inline-flex; align-items: center; gap: 6px; }
+.hv-chip { font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; }
+.hv-chip.sobra { background: var(--ok-bg); color: var(--ok); }
+.hv-chip.falta { background: color-mix(in srgb, var(--err) 12%, transparent); color: var(--err); }
+.hv-turnos-fila td { background: var(--bg-sunken); }
+.hv-turnos { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 10px; padding: 4px 0; white-space: normal; }
+.hv-turno { background: var(--bg-elev); border: 1px solid var(--border); border-radius: 12px; padding: 10px 12px; }
+.hv-turno-cab { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.hv-turno-datos { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--text-muted); }
+.hv-turno-datos strong { color: var(--text); }
+.nota-reimpresion { text-align: center; font-size: 8px; font-weight: 700; letter-spacing: .06em; margin-bottom: 3px; }
+.hv-buscar { position: relative; }
+.hv-buscar .icon { position: absolute; left: 11px; top: 50%; transform: translateY(-50%); color: var(--text-muted); pointer-events: none; }
+.hv-buscar input { width: 100%; padding: 8px 10px 8px 32px; }

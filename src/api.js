@@ -131,7 +131,13 @@ export const guardarItemsBorrador = (id, items) => apiFetch(`/api/notas/${id}/it
 export const getStockComprometido = (sucursal, excluir) =>
   apiFetch(`/api/stock-comprometido?sucursal=${encodeURIComponent(sucursal)}${excluir ? `&excluir=${excluir}` : ""}`)
 export const getCaja           = ()       => apiFetch("/api/caja")
-export const getHistorialCaja  = (rango)  => apiFetch(`/api/caja/historial?rango=${rango ?? "1d"}`)
+// Historial: con { desde, hasta, sucursal, estado } (gerencia) o solo el rango de horas
+export const getHistorialCaja  = (f = {}) => {
+  const q = typeof f === "string" ? { rango: f } : f
+  const p = new URLSearchParams(Object.entries(q).filter(([, v]) => v != null && v !== ""))
+  return apiFetch(`/api/caja/historial?${p}`)
+}
+export const getReporteDias    = (f = {}) => apiFetch(`/api/reportes/dias?${new URLSearchParams(Object.entries(f).filter(([, v]) => v != null && v !== ""))}`)
 export const getCajaPorFolio   = (folio)  => apiFetch(`/api/caja/${folio}`)
 export const editarNotaCaja    = (id, b)  => apiFetch(`/api/caja/${id}/editar`, patch(b))
 export const cobrarNota        = (id, b)  => apiFetch(`/api/caja/${id}/cobrar`, patch(b))

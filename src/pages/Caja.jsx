@@ -8,20 +8,13 @@ import Stepper from "../components/Stepper"
 import NotaImpresa from "../components/NotaImpresa"
 import GastosCaja from "../components/GastosCaja"
 import BitacoraCaja from "../components/BitacoraCaja"
+import HistorialVentas from "../components/HistorialVentas"
 import { puedeVer } from "../../shared/roles"
-import { getCaja, getCajaPorFolio, editarNotaCaja, cobrarNota, cancelarNota, getCatalogo, getHistorialCaja } from "../api"
+import { getCaja, getCajaPorFolio, editarNotaCaja, cobrarNota, cancelarNota, getCatalogo } from "../api"
 import { fmtMoney, todayISO, horaLocal, precioMenudeo } from "../utils"
 import { soloProductos, soloDescuentos, sumaDescuentos } from "../promos"
 import { SUCURSALES } from "../data"
 import { coincide } from "../buscar"
-
-const RANGOS = [
-  { id: "1h",  label: "Última hora" },
-  { id: "8h",  label: "Últimas 8h"  },
-  { id: "1d",  label: "Hoy"         },
-  { id: "7d",  label: "7 días"      },
-  { id: "30d", label: "30 días"     },
-]
 
 const METODOS = ["Efectivo", "Tarjeta", "Transferencia", "Crédito 8d", "Crédito 15d"]
 // Cómo se ve cada forma de pago en el cobro. Las tres de todos los días van
@@ -241,7 +234,7 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
       {/* Portal para imprimir nota — directo en body */}
       {notaImpresaProps && createPortal(
         <div className="print-nota-wrapper">
-          <NotaImpresa {...notaImpresaProps} />
+          {/* Una sola copia: la del cliente */}
           <NotaImpresa {...notaImpresaProps} />
         </div>,
         document.body
@@ -540,10 +533,6 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
 
   // Historial
   const [vista, setVista]         = useState("cola")
-  const [rango, setRango]         = useState("1d")
-  const [historial, setHistorial] = useState([])
-  const [loadingHist, setLoadingHist] = useState(false)
-  const [selectedHist, setSelectedHist] = useState(null)
 
   const cargarCola = useCallback(async () => {
     try {
@@ -559,20 +548,6 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
     const timer = setInterval(cargarCola, 20000)
     return () => clearInterval(timer)
   }, [cargarCola])
-
-  const cargarHistorial = useCallback(() => {
-    setLoadingHist(true)
-    setSelectedHist(null)
-    getHistorialCaja(rango)
-      .then(setHistorial)
-      .catch(err => addToast({ kind: "err", msg: err.message }))
-      .finally(() => setLoadingHist(false))
-  }, [rango, addToast])
-
-  useEffect(() => {
-    if (vista !== "historial") return
-    cargarHistorial()
-  }, [vista, rango])
 
   const abrirNota = (nota) => {
     setSelected(nota)
@@ -872,7 +847,7 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
             <p className="page-subtitle">
               {vista === "cola"
                 ? `${notas.length} nota${notas.length !== 1 ? "s" : ""} pendiente${notas.length !== 1 ? "s" : ""}`
-                : `Historial · ${RANGOS.find(r => r.id === rango)?.label}`}
+                : puedeVer(user, "gerente") ? "Historial de ventas · notas, reimpresión y resumen" : "Historial · lo cobrado hoy"}
             </p>
           </div>
           <div className="page-actions">
@@ -911,17 +886,11 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
               <button className={vista === "historial" ? "active" : ""} onClick={() => setVista("historial")}>Historial</button>
             </div>
 
-            {vista === "historial" && (
-              <div className="range-toggle">
-                {RANGOS.map(r => (
-                  <button key={r.id} className={rango === r.id ? "active" : ""} onClick={() => setRango(r.id)}>{r.label}</button>
-                ))}
-              </div>
+            {vista === "cola" && (
+              <button className="btn btn-default btn-sm" onClick={cargarCola}>
+                <Icon name="refresh" size={13} /> Actualizar
+              </button>
             )}
-
-            <button className="btn btn-default btn-sm" onClick={() => vista === "historial" ? cargarHistorial() : cargarCola()}>
-              <Icon name="refresh" size={13} /> Actualizar
-            </button>
 
             {vista === "cola" && (
               <div style={{ display: "flex", gap: 6 }}>
@@ -950,78 +919,8 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
 
         {/* ── Vista Historial ────────────────────────── */}
         {vista === "historial" && (
-          <div style={{ display: "grid", gridTemplateColumns: selectedHist ? "1fr 400px" : "1fr", gap: 16 }}>
-            <div className="card">
-              <div className="card-body flush">
-                {loadingHist
-                  ? <TableSkeleton rows={6} cols={6} />
-                  : historial.length === 0
-                    ? <div style={{ textAlign: "center", padding: 48, color: "var(--text-muted)" }}>Sin cobros en este período</div>
-                    : <table className="table">
-                        <thead>
-                          <tr><th>Cliente</th><th>Sucursal</th><th>Folio</th><th>Cobrada</th><th>Vendedor</th><th>Método</th><th className="num">Total</th><th></th></tr>
-                        </thead>
-                        <tbody>
-                          {historial.map(n => (
-                            <tr key={n.Id} style={{ cursor: "pointer" }} onClick={() => setSelectedHist(selectedHist?.Id === n.Id ? null : n)}>
-                              <td className="td-titulo" data-label="Cliente">{n.Cliente}</td>
-                              <td data-label="Sucursal"><span className="badge badge-neutral">{nombreSucursal(n.Sucursal)}</span></td>
-                              <td className="tnum" data-label="Folio" style={{ fontWeight: 700 }}>{n.Folio}</td>
-                              <td className="muted" data-label="Cobrada" style={{ fontSize: 12 }}>{n.UpdatedAt ? new Date(n.UpdatedAt).toLocaleString("es-MX", { hour: "2-digit", minute: "2-digit", day: "2-digit", month: "short" }) : "—"}</td>
-                              <td data-label="Vendedor">{n.Vendedor || "—"}</td>
-                              <td data-label="Método"><span className="badge badge-neutral">{n.MetodoPago}</span></td>
-                              <td className="num td-importe" data-label="Total"><strong>{fmtMoney(n.Total ?? 0)}</strong></td>
-                              <td className="actions-cell"><span className="badge badge-ok">● Cobrado</span></td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                }
-              </div>
-              {historial.length > 0 && (
-                <div className="card-body" style={{ background: "var(--bg-sunken)", borderTop: "1px solid var(--border)", display: "flex", justifyContent: "space-between", fontSize: 13 }}>
-                  <span className="muted">{historial.length} cobros</span>
-                  <strong>{fmtMoney(historial.reduce((s, n) => s + (n.Total ?? 0), 0))}</strong>
-                </div>
-              )}
-            </div>
-
-            {selectedHist && (() => {
-              let items = []
-              try { items = JSON.parse(selectedHist.Items_JSON || "[]") } catch {}
-              let pagosHist = []
-              try { pagosHist = JSON.parse(selectedHist.Pagos_JSON || "[]") } catch {}
-              return (
-                <div className="card" style={{ alignSelf: "start" }}>
-                  <div className="card-header">
-                    <div>
-                      <div style={{ fontWeight: 700 }}>{selectedHist.Folio}</div>
-                      <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{selectedHist.Cliente} · {selectedHist.Vendedor}</div>
-                    </div>
-                    <span className="badge badge-ok">● Cobrado</span>
-                  </div>
-                  <div className="card-body">
-                    {items.map((it, i) => (
-                      <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 6 }}>
-                        <span>{it.qty}× {it.nombre ?? it.name}</span>
-                        <span style={{ fontFamily: "var(--font-mono)" }}>{fmtMoney((it.precio ?? 0) * it.qty)}</span>
-                      </div>
-                    ))}
-                    <div style={{ borderTop: "1px solid var(--border)", marginTop: 8, paddingTop: 8 }}>
-                      <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700 }}>
-                        <span>Total</span><span>{fmtMoney(selectedHist.Total ?? 0)}</span>
-                      </div>
-                      {pagosHist.map((p, i) => (
-                        <div key={i} style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--text-muted)", marginTop: 4 }}>
-                          <span>{p.metodo}</span><span>{fmtMoney(p.monto)}</span>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )
-            })()}
-          </div>
+          <HistorialVentas user={user} sucursalActiva={sucursalActiva} addToast={addToast}
+            getItems={getItems} getDescuentos={getDescuentos} calcTotals={calcTotals} />
         )}
 
         {/* ── Vista Cola ─────────────────────────────── */}
