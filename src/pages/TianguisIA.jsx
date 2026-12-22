@@ -125,8 +125,9 @@ function PropuestaCard({ prop, onEstado }) {
 }
 
 // Lo que se le cuenta al modelo de cada tarjeta, para que sepa en qué quedó.
+const ESTADO_PROP = { aplicada: "el usuario la CONFIRMÓ y ya está guardado en el sistema", cancelada: "el usuario la canceló, no se cambió nada", parcial: "se guardó en parte", error: "falló al guardar, no se cambió" }
 const notaPropuestas = (m) => (m.propuestas ?? []).map(p =>
-  `\n[Propuesta "${p.resumen}": ${{ aplicada: "el usuario la confirmó y se guardó", cancelada: "el usuario la canceló, no se cambió nada", parcial: "se guardó en parte", error: "falló al guardar" }[p.estado] ?? "esperando que el usuario confirme"}]`).join("")
+  `\n[Propuesta "${p.resumen}": ${ESTADO_PROP[p.estado] ?? "esperando que el usuario confirme"}. Cambios: ${p.productos.map(x => `${x.nombre} (${x.codigo}): ${x.lineas.map(l => `${l.campo} ${l.antes} → ${l.despues}`).join("; ")}`).join(" | ")}${p.errores?.length ? `. Errores: ${p.errores.join("; ")}` : ""}]`).join("")
 
 function Message({ msg, isStreaming, onPropuesta }) {
   return (
@@ -200,6 +201,7 @@ export default function TianguisIAPage() {
           messages: history
             .filter((m) => m.content || m.propuestas?.length)
             .map((m) => ({ role: m.role, content: (m.content || "") + notaPropuestas(m) })),
+          productos: history.flatMap((m) => (m.propuestas ?? []).flatMap((p) => p.productos.map((x) => x.codigo))),
         }),
       })
 

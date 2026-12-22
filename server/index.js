@@ -602,8 +602,8 @@ const HERRAMIENTAS_IA = [
                       id: { type: "string" },
                       label: { type: "string" },
                       factor: { type: "number", description: "Piezas que trae" },
-                      precio: { type: "number" },
-                      precioMayoreo: { type: "number" },
+                      precio: { type: "number", description: "Precio de venta normal de esa presentación" },
+                      precioMayoreo: { type: "number", description: "Precio de mayoreo de esa presentación. Si el usuario dio un precio de mayoreo, va aquí; no lo omitas." },
                       codigoBarras: { type: "string" },
                       activo: { type: "boolean" },
                     },
@@ -625,6 +625,13 @@ const PROMPT_CAMBIOS = `
 ## Cambios al catálogo (con confirmación)
 - Puedes preparar cambios de productos: nombre, código de barras, piezas de una presentación (factor), precio y precio de mayoreo, poner o quitar una presentación de la venta, o agregar una presentación nueva.
 - Primero usa **buscar_productos** (todas las búsquedas en una sola llamada) y después **proponer_cambios** con los códigos e ids exactos que te devolvió. Nunca inventes códigos ni ids.
+- Las herramientas las usas TÚ: nunca le digas al usuario que use buscar_productos ni le mandes a buscar algo que tú puedes consultar.
+- "Esos productos", "los de arriba", "los que cambiamos" se refieren a los de las propuestas anteriores de la conversación.
+- **Datos en vivo:** para cualquier pregunta sobre un producto concreto (su precio, mayoreo, código de barras, presentaciones, si le falta código) llama **buscar_productos**. El bloque de catálogo de abajo es un resumen: no trae códigos de barras ni precios de mayoreo, puede no incluir ese producto y no se entera de los cambios recién confirmados. Nunca contestes eso de memoria.
+- Si el producto que encontraste no coincide en algo que el usuario dijo (color, medida, marca, "con división"), dilo en tu texto y pregunta antes de darlo por bueno; si hay uno que sí coincide, usa ese.
+- **Mayoreo:** cuando el usuario da un precio de mayoreo ("a mayoreo", "mayoreo a", "de 10 en adelante"…), va en precioMayoreo de la presentación que corresponda.
+- **Antes de llamar proponer_cambios, repasa el mensaje del usuario renglón por renglón:** cada producto, cada presentación y cada precio que dio (normal y de mayoreo) tiene que estar en la propuesta.
+- Si el producto aún no tiene presentaciones y vas a crearlas, el precio por pieza va en la presentación de 1 pieza, no en el precio base.
 - Si te pegan una lista (de un Excel, de WhatsApp…), busca todos, empareja cada renglón con su producto y arma UNA sola propuesta. No pidas permiso antes de proponer: la tarjeta ya ES la confirmación, así que en cuanto identifiques los productos llama proponer_cambios en ese mismo turno con los que sí quedaron claros, y en tu texto menciona aparte los que no encontraste o te dejaron duda. Si un renglón tiene varios productos parecidos y no está claro cuál es, no lo adivines: déjalo fuera y pregunta cuál es.
 - Si no dicen a qué presentación va un precio: en productos con presentaciones, el precio suele ser de la que vende por pieza o la más chica; si hay duda, pregunta.
 - La tarjeta ya enseña cada cambio con su antes y después: en tu texto NO lo repitas producto por producto; basta una o dos líneas (qué preparaste y qué quedó fuera).
@@ -651,6 +658,10 @@ app.post("/api/chat", async (req, res) => {
   }
 
   const { messages } = req.body
+  // Productos que salieron en tarjetas de esta conversación: van con sus
+  // datos en vivo para que "¿esos cuáles no tienen código?" no se conteste
+  // con el resumen viejo del catálogo.
+  const recientes = [...new Set((Array.isArray(req.body.productos) ? req.body.productos : []).map(String))].slice(0, 40)
   res.setHeader("Content-Type", "text/event-stream; charset=utf-8")
   res.setHeader("Cache-Control", "no-cache")
   res.setHeader("Connection", "keep-alive")
@@ -669,10 +680,18 @@ app.post("/api/chat", async (req, res) => {
     // Bucle de herramientas: el texto se manda conforme llega; si el modelo
     // pide buscar productos o proponer cambios, se ejecuta y se le devuelve
     // el resultado para que siga. La propuesta va al chat como tarjeta.
-    const conversacion = [{ role: "system", content: promptSistema(quienPregunta) + PROMPT_CAMBIOS + "\n\n" + contexto }, ...messages]
+    let enVivo = ""
+    if (recientes.length) {
+      try {
+        const todos = await nocoGet(T.productos)
+        const fichas = todos.filter(p => recientes.includes(String(p.Codigo))).map(fichaIA)
+        if (fichas.length) enVivo = "\n\n=== PRODUCTOS DE ESTA CONVERSACIÓN · datos en vivo, ya con los cambios confirmados (úsalos antes que el catálogo) ===\n" + JSON.stringify(fichas)
+      } catch {}
+    }
+    const conversacion = [{ role: "system", content: promptSistema(quienPregunta) + PROMPT_CAMBIOS + "\n\n" + contexto + enVivo }, ...messages]
     for (let vuelta = 0; vuelta < 6; vuelta++) {
       const stream = await ia.chat.completions.create({
-        model: "gpt-4o-mini",
+        model: process.env.IA_MODELO || "gpt-4.1-mini",
         max_tokens: 4000,
         messages: conversacion,
         tools: HERRAMIENTAS_IA,
@@ -706,7 +725,8 @@ app.post("/api/chat", async (req, res) => {
             const { publica, avisos } = await iaProponerCambios(args, quienPregunta)
             if (publica) {
               res.write(`data: ${JSON.stringify({ propuesta: publica })}\n\n`)
-              resultado = { mostrada: true, productos: publica.productos.length, avisos, nota: "La tarjeta ya se le mostró al usuario; él decide si confirma. No digas que ya se aplicó." }
+              resultado = { mostrada: true, propuesto: publica.productos.map(p => ({ producto: p.nombre, cambios: p.lineas.map(l => `${l.campo}: ${l.antes} → ${l.despues}`) })), avisos, nota: "Compara esto con lo que pidió el usuario: si faltó algo (un precio de mayoreo, una presentación, un producto), díselo y ofrece una segunda propuesta solo con lo que faltó.",
+                nota2: "La tarjeta ya se le mostró al usuario; él decide si confirma. No digas que ya se aplicó." }
             } else resultado = { mostrada: false, avisos, nota: "No quedó nada que proponer." }
           } else resultado = { error: "Herramienta desconocida" }
         } catch (err) {
