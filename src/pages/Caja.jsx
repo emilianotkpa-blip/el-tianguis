@@ -212,10 +212,10 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
                     </div>
                   ))}
                   <div style={{ borderTop: "1px solid var(--border)", marginTop: 12, paddingTop: 12 }}>
-                    {totals.subtotalNoFact > 0 && <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--text-muted)", marginBottom: 2 }}><span>Sin factura</span><span>{fmtMoney(totals.subtotalNoFact)}</span></div>}
-                    {totals.subtotalFact > 0 && <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--text-muted)", marginBottom: 2 }}><span>Facturable</span><span>{fmtMoney(totals.subtotalFact)}</span></div>}
+                    {totals.iva > 0 && totals.subtotalNoFact > 0 && <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--text-muted)", marginBottom: 2 }}><span>Sin factura</span><span>{fmtMoney(totals.subtotalNoFact)}</span></div>}
+                    {totals.iva > 0 && totals.subtotalFact > 0 && <div style={{ display: "flex", justifyContent: "space-between", fontSize: 12, color: "var(--text-muted)", marginBottom: 2 }}><span>Facturable</span><span>{fmtMoney(totals.subtotalFact)}</span></div>}
                     <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 2 }}><span>Subtotal</span><span>{fmtMoney(totals.subtotal)}</span></div>
-                    <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 2 }}><span>IVA (16%)</span><span>{fmtMoney(totals.iva)}</span></div>
+                    {totals.iva > 0 && <div style={{ display: "flex", justifyContent: "space-between", fontSize: 13, marginBottom: 2 }}><span>IVA (16%)</span><span>{fmtMoney(totals.iva)}</span></div>}
                     <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 20, marginTop: 8 }}><span>Total</span><span style={{ color: "var(--wine-700)" }}>{fmtMoney(totals.total)}</span></div>
                   </div>
                 </div>
@@ -325,7 +325,7 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
                   </table>
                   <div style={{ borderTop: "1px dashed var(--border)", paddingTop: 8, fontSize: 13 }}>
                     <div style={{ display: "flex", justifyContent: "space-between" }}><span>Subtotal</span><span>{fmtMoney(totals.subtotal)}</span></div>
-                    <div style={{ display: "flex", justifyContent: "space-between" }}><span>IVA</span><span>{fmtMoney(totals.iva)}</span></div>
+                    {totals.iva > 0 && <div style={{ display: "flex", justifyContent: "space-between" }}><span>IVA</span><span>{fmtMoney(totals.iva)}</span></div>}
                     <div style={{ display: "flex", justifyContent: "space-between", fontWeight: 700, fontSize: 16, marginTop: 4 }}><span>TOTAL</span><span>{fmtMoney(totals.total)}</span></div>
                   </div>
                   <div style={{ borderTop: "1px dashed var(--border)", marginTop: 10, paddingTop: 8, fontSize: 12 }}>

@@ -40,7 +40,9 @@ function FolioBarcode({ value }) {
 export default function VentasPage({ addToast, user, sucursalActiva, preloadedCatalogo, preloadedClientes, sharedCart, clearSharedCart, onIrACaja }) {
   const [step, setStep]           = useState(0)
   // El IVA ya no se suma solo: se decide en cada venta y arranca apagado
-  const [conIva, setConIva]       = useState(false)
+  // El IVA ya no se cobra desde Ventas (se quitó "Para facturar"). Se deja
+  // en falso para que las notas nuevas viajen sin IVA.
+  const conIva = false
   const [promos, setPromos]       = useState([])
   // En pantalla chica la nota vive abajo como hoja: esto la despliega
   const [notaAbierta, setNotaAbierta] = useState(false)
@@ -275,6 +277,14 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     setTimeout(() => setCartPulse(false), 450)
   }
 
+  // Listo para el siguiente: buscador vacío (vuelven a verse todos) y con
+  // el cursor puesto, para seguir con el teclado o el escáner sin el mouse.
+  // En pantallas táctiles no se enfoca, para no abrir el teclado solo.
+  const listoParaOtro = () => {
+    setSearch("")
+    if (window.matchMedia?.("(pointer: fine)").matches) setTimeout(() => searchRef.current?.focus(), 0)
+  }
+
   const addToCartWithPres = (p, pres) => {
     const esMayoreo = pres?.esMayoreo ?? false
     const precio    = pres ? pres.precio : p.precio
@@ -298,6 +308,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     })
     pulseCart()
     setNotaAbierta(true)
+    listoParaOtro()
 
     // Crear borrador al agregar el primer producto
     if (!borradorId && !creatingRef.current) {
@@ -562,6 +573,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     }])
     pulseCart()
     setNotaAbierta(true)
+    listoParaOtro()
     setSearch("")
     if (!borradorId && !creatingRef.current) {
       creatingRef.current = true
@@ -667,7 +679,6 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     setCart([]); setStep(0); setFolio(null); setNotaEnviada(null)
     setFolioImpreso(false)
     setCliente("Mostrador")
-    setConIva(false)
     setSearch(""); setCat("all")
     getCatalogo().then(setProductos).catch(() => {})
   }, [borradorId, user?.email])
@@ -945,7 +956,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
         <PresPicker
           producto={presModal} suc={suc} cart={cart}
           onSelect={handlePresSelect}
-          onClose={() => setPresModal(null)}
+          onClose={() => { setPresModal(null); setTimeout(() => searchRef.current?.focus(), 0) }}
           onAgregarPieza={editaPrecios ? (datos) => crearPieza(presModal, datos) : undefined}
         />
       )}
@@ -955,7 +966,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
           cajaLevel={cajaModal.cajaLevel}
           paqLabel={cajaModal.pres.label}
           onConfirm={confirmarAbrirCaja}
-          onCancel={() => setCajaModal(null)}
+          onCancel={() => { setCajaModal(null); setTimeout(() => searchRef.current?.focus(), 0) }}
         />
       )}
       {preciosModal && (
@@ -1045,7 +1056,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                 const stock = disponibleDe(p)
                 const apartado = comprometido[p.sku] ?? 0
                 const out = stock <= 0, low = !out && stock < p.min
-                const pres = p.presentaciones || []
+                const pres = (p.presentaciones || []).filter(x => x.activo !== false)
                 // Mostrar precio base (primera presentación activa con precio > 0)
                 const precioMostrar = pres.length > 0
                   ? (pres.find(x => x.precio > 0)?.precio ?? 0)
@@ -1199,8 +1210,6 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
               </div>
             )}
             <div className="cart-summary">
-              {subtotalNoFact > 0 && <div className="row"><span style={{ fontSize: 11, color: "var(--text-muted)" }}>Sin factura</span><span className="num" style={{ fontSize: 11, color: "var(--text-muted)" }}>{fmtMoney(subtotalNoFact)}</span></div>}
-              {subtotalFact > 0   && <div className="row"><span style={{ fontSize: 11, color: "var(--text-muted)" }}>Facturable</span><span className="num" style={{ fontSize: 11, color: "var(--text-muted)" }}>{fmtMoney(subtotalFact)}</span></div>}
               {promo.descuentos.map(d => (
                 <div className="row promo-row" key={d.reglaId}>
                   <span><Icon name="sparkle" size={11} /> {d.nombre}{d.veces > 1 ? ` ×${d.veces}` : ""}</span>
@@ -1208,11 +1217,6 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                 </div>
               ))}
               <div className="row"><span>Subtotal</span><span className="num">{fmtMoney(subtotal)}</span></div>
-              <label className="iva-toggle">
-                <input type="checkbox" checked={conIva} onChange={e => setConIva(e.target.checked)} />
-                <span>Para facturar</span>
-                <span className={"num" + (conIva ? " on" : "")}>{fmtMoney(iva)}</span>
-              </label>
               <div className="row total"><span>Total</span><span key={total} className="num flash">{fmtMoney(total)}</span></div>
             </div>
             <div className="cart-actions">
