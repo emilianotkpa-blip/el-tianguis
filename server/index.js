@@ -68,7 +68,7 @@ Háblale de tú y por su nombre de pila cuando venga al caso.
 ## Reglas al responder
 1. **Solo cifras del bloque de datos de abajo.** Si algo no está ahí, dilo claro y di en qué pantalla se ve: Inventarios, Ventas, Caja, Pedidos Mercancía, Pedidos Clientes, Utilidades, Equipo, Depósitos o Proveedores.
 2. **No inventes** productos, folios, personas, precios ni cantidades. Si no estás seguro, dilo.
-3. Tú no ejecutas nada: no mueves inventario ni creas pedidos. Cuando la pregunta implique una acción, explica dónde hacerla en el panel.
+3. No mueves inventario ni creas pedidos: cuando la pregunta implique eso, explica dónde hacerlo en el panel. Lo único que puedes preparar son cambios al catálogo, y siempre los confirma el usuario (abajo se explica).
 4. Dinero en pesos mexicanos, con separador de miles y dos decimales: $1,234.50.
 5. Español de México, directo. Nada de "como modelo de lenguaje" ni rodeos.
 6. **Breve**: de dos a cinco líneas. Lista solo si son tres o más puntos; tabla solo si de verdad comparas varias cosas.
@@ -342,6 +342,296 @@ async function buildContexto(quien) {
   }
 }
 
+// ── Tianguis IA: cambios al catálogo con confirmación ──
+// La IA no toca nada por su cuenta: busca los productos, arma una propuesta
+// (antes → después) y la manda al chat como tarjeta. Solo cuando la persona
+// presiona "Confirmar" se aplica, y los precios pasan por aplicarPrecio para
+// dejar la misma nubecita de "actualizado" que pone Ventas.
+const normIA = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .replace(/[^a-z0-9./ ]+/g, " ").replace(/\s+/g, " ").trim()
+// "liso" tiene que encontrar "lisa" y "negro" "negras": se compara sin la
+// terminación de género y número.
+const raizIA = (t) => t.length > 3 ? t.replace(/(es|as|os|a|o|s|e)$/, "") : t
+
+function puntuarProducto(p, consulta) {
+  const q = normIA(consulta)
+  if (!q) return 0
+  if (String(p.Codigo) === q || String(Number(q)) === String(p.Codigo)) return 3
+  if (String(p.CodigoBarras ?? "").trim() === consulta.trim()) return 3
+  if (presDe(p).some(x => String(x.codigoBarras ?? "").trim() === consulta.trim())) return 3
+  const texto = normIA(`${p.Descripcion} ${p.Marca ?? ""}`)
+  const palabras = texto.split(" ")
+  const fichas = q.split(" ").filter(Boolean)
+  let ok = 0
+  for (const f of fichas) {
+    if (texto.includes(f)) { ok++; continue }
+    const r = raizIA(f)
+    if (r.length >= 2 && palabras.some(w => w.startsWith(r) || raizIA(w) === r)) ok++
+  }
+  return ok / fichas.length
+}
+
+const fichaIA = (p) => ({
+  codigo: p.Codigo,
+  nombre: p.Descripcion,
+  codigoBarras: p.CodigoBarras || null,
+  precio: Number(p.Precio) || 0,
+  precioMayoreo: Number(p.PrecioMayoreo) || 0,
+  presentaciones: presDe(p).map(x => ({
+    id: String(x.id), label: x.label, factor: Number(x.factor) || 1,
+    precio: Number(x.precio) || 0, precioMayoreo: Number(x.precioMayoreo) || 0,
+    codigoBarras: x.codigoBarras || null, activo: x.activo !== false,
+  })),
+})
+
+async function iaBuscarProductos({ consultas }) {
+  const lista = (Array.isArray(consultas) ? consultas : [consultas]).map(String).filter(Boolean).slice(0, 60)
+  const prods = soloActivos(await nocoGet(T.productos))
+  return lista.map(consulta => {
+    const encontrados = prods
+      .map(p => ({ p, s: puntuarProducto(p, consulta) }))
+      .filter(x => x.s >= 0.6)
+      .sort((a, b) => b.s - a.s)
+      .slice(0, 5)
+      .map(x => ({ ...fichaIA(x.p), coincidencia: Math.round(Math.min(x.s, 1) * 100) + "%" }))
+    return { consulta, encontrados }
+  })
+}
+
+const PROPUESTAS_IA = new Map()   // id → { creada, por, productos, resumen }
+const VIDA_PROPUESTA = 60 * 60 * 1000
+const codigoLibre = (todos, codigo, id, presId) => {
+  for (const p of todos) {
+    if (p.Id !== id && String(p.CodigoBarras ?? "").trim() === codigo) return `ya es de «${p.Descripcion}»`
+    const otra = presDe(p).find(x => String(x.codigoBarras ?? "").trim() === codigo && !(p.Id === id && String(x.id) === presId))
+    if (otra) return `ya es de «${p.Descripcion}» (${otra.label})`
+  }
+  return null
+}
+
+// Convierte lo que pide la IA en operaciones revisadas: lo que no existe, lo
+// que no cambia o lo que no es válido se queda fuera y se avisa.
+async function iaProponerCambios({ resumen, cambios }, quien) {
+  const todos = await nocoGet(T.productos)
+  const avisos = []
+  const productos = []
+  for (const c of Array.isArray(cambios) ? cambios : []) {
+    const p = todos.find(x => String(x.Codigo) === String(c.codigo) || Number(x.Codigo) === Number(c.codigo))
+    if (!p) { avisos.push(`No existe un producto con código ${c.codigo}`); continue }
+    const lineas = [], ops = { Id: p.Id, set: {}, presCampos: [], presNuevas: [], precios: [] }
+    const nombre = String(c.nombre ?? "").trim()
+    if (nombre && nombre !== p.Descripcion) {
+      ops.set.Descripcion = nombre
+      lineas.push({ campo: "Nombre", antes: p.Descripcion, despues: nombre })
+    }
+    const revisaCodigo = (cod, presId) => {
+      if (!/^[0-9A-Za-z-]{3,40}$/.test(cod)) return `«${cod}» no parece un código de barras`
+      const r = codigoLibre(todos, cod, p.Id, presId)
+      return r ? `El código ${cod} ${r}` : null
+    }
+    if (c.codigoBarras != null && String(c.codigoBarras).trim() !== String(p.CodigoBarras ?? "").trim()) {
+      const cod = String(c.codigoBarras).trim()
+      const mal = revisaCodigo(cod, null)
+      if (mal) avisos.push(`${p.Descripcion}: ${mal}`)
+      else { ops.set.CodigoBarras = cod; lineas.push({ campo: "Código de barras", antes: p.CodigoBarras || "—", despues: cod }) }
+    }
+    const precioBase = (campo, mayoreo, etiqueta) => {
+      if (c[campo] == null) return
+      const v = dinero(c[campo]), antes = Number(mayoreo ? p.PrecioMayoreo : p.Precio) || 0
+      if (!(v > 0)) { avisos.push(`${p.Descripcion}: ${etiqueta} tiene que ser mayor a 0`); return }
+      if (v === antes) return
+      ops.precios.push({ presId: null, mayoreo, precio: v })
+      lineas.push({ campo: etiqueta, antes, despues: v, dinero: true })
+    }
+    const pres = presDe(p)
+    // Si el producto tiene presentaciones, el "precio" suelto es el de la
+    // pieza: se manda a la presentación de 1 pieza (si existe) para que Ventas
+    // lo vea, en lugar de quedarse en un precio base que nadie usa.
+    const pza = pres.find(x => Number(x.factor) === 1 && x.activo !== false)
+    if (pza && (c.precio != null || c.precioMayoreo != null)) {
+      c.presentaciones = [...(Array.isArray(c.presentaciones) ? c.presentaciones : []),
+        { id: pza.id, ...(c.precio != null ? { precio: c.precio } : {}), ...(c.precioMayoreo != null ? { precioMayoreo: c.precioMayoreo } : {}) }]
+    } else {
+      precioBase("precio", false, pres.length ? "Precio base por pieza (no está en ninguna presentación)" : "Precio")
+      precioBase("precioMayoreo", true, pres.length ? "Precio mayoreo base por pieza" : "Precio mayoreo")
+    }
+
+    for (const cp of Array.isArray(c.presentaciones) ? c.presentaciones : []) {
+      let x = cp.id != null ? pres.find(y => String(y.id) === String(cp.id)) : null
+      if (!x && cp.label) x = pres.find(y => normIA(y.label) === normIA(cp.label))
+      if (!x) {
+        // Presentación nueva: necesita al menos nombre y piezas
+        const factor = Number(cp.factor)
+        if (!cp.label || !(factor > 0)) { avisos.push(`${p.Descripcion}: para agregar una presentación hace falta nombre y piezas`); continue }
+        const id = normIA(cp.label).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Math.random().toString(36).slice(2, 6)
+        const nueva = { id, label: String(cp.label).trim(), factor, precio: 0, precioMayoreo: 0, activo: true }
+        if (cp.codigoBarras) {
+          const mal = revisaCodigo(String(cp.codigoBarras).trim(), id)
+          if (mal) avisos.push(`${p.Descripcion}: ${mal}`)
+          else nueva.codigoBarras = String(cp.codigoBarras).trim()
+        }
+        ops.presNuevas.push(nueva)
+        lineas.push({ campo: "Presentación nueva", antes: "—", despues: `${nueva.label} · ${factor} pzs${nueva.codigoBarras ? ` · ${nueva.codigoBarras}` : ""}` })
+        for (const [campo, mayoreo] of [["precio", false], ["precioMayoreo", true]]) {
+          if (cp[campo] == null) continue
+          const v = dinero(cp[campo])
+          if (v > 0) { ops.precios.push({ presId: id, mayoreo, precio: v }); lineas.push({ campo: `${nueva.label} · ${mayoreo ? "precio mayoreo" : "precio"}`, antes: 0, despues: v, dinero: true }) }
+        }
+        continue
+      }
+      const id = String(x.id), campos = {}
+      if (cp.label && String(cp.label).trim() !== x.label) {
+        campos.label = String(cp.label).trim()
+        lineas.push({ campo: `${x.label} · nombre`, antes: x.label, despues: campos.label })
+      }
+      if (cp.factor != null && Number(cp.factor) !== Number(x.factor)) {
+        if (!(Number(cp.factor) > 0)) avisos.push(`${p.Descripcion} (${x.label}): las piezas tienen que ser más de 0`)
+        else { campos.factor = Number(cp.factor); lineas.push({ campo: `${x.label} · piezas`, antes: Number(x.factor) || 1, despues: campos.factor }) }
+      }
+      if (cp.codigoBarras != null && String(cp.codigoBarras).trim() !== String(x.codigoBarras ?? "").trim()) {
+        const cod = String(cp.codigoBarras).trim()
+        const mal = revisaCodigo(cod, id)
+        if (mal) avisos.push(`${p.Descripcion} (${x.label}): ${mal}`)
+        else { campos.codigoBarras = cod; lineas.push({ campo: `${x.label} · código de barras`, antes: x.codigoBarras || "—", despues: cod }) }
+      }
+      if (cp.activo != null && (cp.activo !== false) !== (x.activo !== false)) {
+        campos.activo = cp.activo !== false
+        lineas.push({ campo: `${x.label} · a la venta`, antes: x.activo !== false ? "Sí" : "No", despues: campos.activo ? "Sí" : "No" })
+      }
+      if (Object.keys(campos).length) ops.presCampos.push({ id, campos })
+      for (const [campo, mayoreo] of [["precio", false], ["precioMayoreo", true]]) {
+        if (cp[campo] == null) continue
+        const v = dinero(cp[campo]), antes = Number(x[campo]) || 0
+        if (!(v > 0)) { avisos.push(`${p.Descripcion} (${x.label}): el precio tiene que ser mayor a 0`); continue }
+        if (v === antes) continue
+        ops.precios.push({ presId: id, mayoreo, precio: v })
+        lineas.push({ campo: `${x.label} · ${mayoreo ? "precio mayoreo" : "precio"}`, antes, despues: v, dinero: true })
+      }
+    }
+    if (lineas.length) productos.push({ codigo: p.Codigo, nombre: p.Descripcion, lineas, ops })
+    else avisos.push(`${p.Descripcion}: no hay nada que cambiar, ya tiene esos datos`)
+  }
+
+  const ahora = Date.now()
+  for (const [k, v] of PROPUESTAS_IA) if (ahora - v.creada > VIDA_PROPUESTA) PROPUESTAS_IA.delete(k)
+  if (!productos.length) return { publica: null, avisos }
+  const id = "P" + ahora.toString(36).toUpperCase() + Math.random().toString(36).slice(2, 5).toUpperCase()
+  const por = quien?.nombre || quien?.email || ""
+  PROPUESTAS_IA.set(id, { creada: ahora, por, productos, resumen: String(resumen ?? "") })
+  const publica = {
+    id, resumen: String(resumen ?? ""), avisos,
+    productos: productos.map(({ codigo, nombre, lineas }) => ({ codigo, nombre, lineas })),
+  }
+  return { publica, avisos }
+}
+
+async function iaAplicarPropuesta(id, por) {
+  const prop = PROPUESTAS_IA.get(id)
+  if (!prop) return { error: "Esa propuesta ya no existe (caducó o ya se aplicó). Pídela otra vez." }
+  PROPUESTAS_IA.delete(id)
+  const firma = `${por || prop.por || "Dirección"} (Tianguis IA)`
+  const hechos = [], errores = []
+  for (const prod of prop.productos) {
+    const { ops } = prod
+    try {
+      const traer = async () => (await nocoGet(T.productos, `&where=(Id,eq,${ops.Id})`))[0]
+      let p = await traer()
+      if (!p) throw new Error("ya no existe")
+      const update = { Id: p.Id, ...ops.set }
+      if (ops.presCampos.length || ops.presNuevas.length) {
+        const pres = presDe(p)
+        for (const { id: pid, campos } of ops.presCampos) {
+          const i = pres.findIndex(x => String(x.id) === pid)
+          if (i >= 0) pres[i] = { ...pres[i], ...campos }
+        }
+        pres.push(...ops.presNuevas)
+        update.Presentaciones = JSON.stringify(pres)
+      }
+      if (Object.keys(update).length > 1) await nocoPatch(T.productos, update)
+      for (const pr of ops.precios) {
+        p = await traer()
+        const r = await aplicarPrecio(p, { ...pr, por: firma })
+        if (!r) throw new Error("no se encontró la presentación para el precio")
+      }
+      hechos.push(prod.nombre)
+    } catch (err) {
+      errores.push(`${prod.nombre}: ${err.message}`)
+    }
+  }
+  return { ok: errores.length === 0, hechos, errores }
+}
+
+const HERRAMIENTAS_IA = [
+  {
+    type: "function",
+    function: {
+      name: "buscar_productos",
+      description: "Busca productos del catálogo por nombre, código o código de barras. Devuelve sus datos actuales con los ids de cada presentación. Úsala SIEMPRE antes de proponer cambios. Para una lista, manda todas las consultas en una sola llamada.",
+      parameters: {
+        type: "object",
+        properties: { consultas: { type: "array", items: { type: "string" }, description: "Un texto por producto buscado, p. ej. [\"caja 7x7 lisa negra\", \"0342\"]" } },
+        required: ["consultas"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "proponer_cambios",
+      description: "Muestra al usuario una tarjeta con los cambios (antes → después) para que los confirme. NO aplica nada. Manda solo los campos que cambian. Junta todos los productos de una petición en UNA sola propuesta.",
+      parameters: {
+        type: "object",
+        properties: {
+          resumen: { type: "string", description: "Una línea: qué se va a cambiar" },
+          cambios: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                codigo: { type: "string", description: "Código interno del producto (de buscar_productos)" },
+                nombre: { type: "string" },
+                codigoBarras: { type: "string", description: "Código de barras del producto suelto" },
+                precio: { type: "number", description: "Precio base, solo si el producto NO tiene presentaciones" },
+                precioMayoreo: { type: "number", description: "Precio de mayoreo base, solo si NO tiene presentaciones" },
+                presentaciones: {
+                  type: "array",
+                  description: "Cambios por presentación. Con id = modificar esa; sin id y con label nuevo = agregar una presentación.",
+                  items: {
+                    type: "object",
+                    properties: {
+                      id: { type: "string" },
+                      label: { type: "string" },
+                      factor: { type: "number", description: "Piezas que trae" },
+                      precio: { type: "number" },
+                      precioMayoreo: { type: "number" },
+                      codigoBarras: { type: "string" },
+                      activo: { type: "boolean" },
+                    },
+                  },
+                },
+              },
+              required: ["codigo"],
+            },
+          },
+        },
+        required: ["resumen", "cambios"],
+      },
+    },
+  },
+]
+
+const PROMPT_CAMBIOS = `
+
+## Cambios al catálogo (con confirmación)
+- Puedes preparar cambios de productos: nombre, código de barras, piezas de una presentación (factor), precio y precio de mayoreo, poner o quitar una presentación de la venta, o agregar una presentación nueva.
+- Primero usa **buscar_productos** (todas las búsquedas en una sola llamada) y después **proponer_cambios** con los códigos e ids exactos que te devolvió. Nunca inventes códigos ni ids.
+- Si te pegan una lista (de un Excel, de WhatsApp…), busca todos, empareja cada renglón con su producto y arma UNA sola propuesta. No pidas permiso antes de proponer: la tarjeta ya ES la confirmación, así que en cuanto identifiques los productos llama proponer_cambios en ese mismo turno con los que sí quedaron claros, y en tu texto menciona aparte los que no encontraste o te dejaron duda. Si un renglón tiene varios productos parecidos y no está claro cuál es, no lo adivines: déjalo fuera y pregunta cuál es.
+- Si no dicen a qué presentación va un precio: en productos con presentaciones, el precio suele ser de la que vende por pieza o la más chica; si hay duda, pregunta.
+- La tarjeta ya enseña cada cambio con su antes y después: en tu texto NO lo repitas producto por producto; basta una o dos líneas (qué preparaste y qué quedó fuera).
+- La propuesta **no se aplica sola**: el usuario la revisa en la tarjeta y presiona "Confirmar cambios". Después de proponer, di en una línea qué preparaste y que lo revise; nunca digas que ya quedó.
+- Los precios que se cambien así quedan marcados como "actualizados" (la nubecita) igual que si se cambiaran en Ventas.
+- Inventario (existencias) y pedidos NO se cambian desde aquí: eso se hace en Inventarios y Pedidos.`
+
 app.post("/api/chat", async (req, res) => {
   // Esta ruta se declara antes del portero general, así que se cuida sola.
   // La IA cuesta dinero y responde con cifras del negocio: pide sesión y
@@ -376,15 +666,54 @@ app.post("/api/chat", async (req, res) => {
       res.write("data: [DONE]" + NL + NL)
       return res.end()
     }
-    const stream = await ia.chat.completions.create({
-      model: "gpt-4o-mini",
-      max_tokens: 1024,
-      messages: [{ role: "system", content: promptSistema(quienPregunta) + "\n\n" + contexto }, ...messages],
-      stream: true,
-    })
-    for await (const chunk of stream) {
-      const text = chunk.choices[0]?.delta?.content ?? ""
-      if (text) res.write(`data: ${JSON.stringify({ text })}\n\n`)
+    // Bucle de herramientas: el texto se manda conforme llega; si el modelo
+    // pide buscar productos o proponer cambios, se ejecuta y se le devuelve
+    // el resultado para que siga. La propuesta va al chat como tarjeta.
+    const conversacion = [{ role: "system", content: promptSistema(quienPregunta) + PROMPT_CAMBIOS + "\n\n" + contexto }, ...messages]
+    for (let vuelta = 0; vuelta < 6; vuelta++) {
+      const stream = await ia.chat.completions.create({
+        model: "gpt-4o-mini",
+        max_tokens: 4000,
+        messages: conversacion,
+        tools: HERRAMIENTAS_IA,
+        stream: true,
+      })
+      let texto = ""
+      const llamadas = []
+      for await (const chunk of stream) {
+        const delta = chunk.choices[0]?.delta ?? {}
+        if (delta.content) { texto += delta.content; res.write(`data: ${JSON.stringify({ text: delta.content })}\n\n`) }
+        for (const tc of delta.tool_calls ?? []) {
+          const l = (llamadas[tc.index] ??= { id: "", name: "", args: "" })
+          if (tc.id) l.id = tc.id
+          if (tc.function?.name) l.name += tc.function.name
+          if (tc.function?.arguments) l.args += tc.function.arguments
+        }
+      }
+      if (!llamadas.length) break
+      conversacion.push({
+        role: "assistant", content: texto || null,
+        tool_calls: llamadas.map(l => ({ id: l.id, type: "function", function: { name: l.name, arguments: l.args } })),
+      })
+      for (const l of llamadas) {
+        let resultado
+        try {
+          const args = JSON.parse(l.args || "{}")
+          if (l.name === "buscar_productos") {
+            res.write(`data: ${JSON.stringify({ estado: "Buscando productos…" })}\n\n`)
+            resultado = await iaBuscarProductos(args)
+          } else if (l.name === "proponer_cambios") {
+            const { publica, avisos } = await iaProponerCambios(args, quienPregunta)
+            if (publica) {
+              res.write(`data: ${JSON.stringify({ propuesta: publica })}\n\n`)
+              resultado = { mostrada: true, productos: publica.productos.length, avisos, nota: "La tarjeta ya se le mostró al usuario; él decide si confirma. No digas que ya se aplicó." }
+            } else resultado = { mostrada: false, avisos, nota: "No quedó nada que proponer." }
+          } else resultado = { error: "Herramienta desconocida" }
+        } catch (err) {
+          resultado = { error: err.message }
+        }
+        conversacion.push({ role: "tool", tool_call_id: l.id, content: JSON.stringify(resultado) })
+      }
     }
     res.write("data: [DONE]\n\n")
     res.end()
@@ -1186,6 +1515,17 @@ app.patch("/api/catalogo/:id/precio", async (req, res) => {
     const r = await aplicarPrecio(p, { presId, mayoreo, precio, por: quienCambia(req) })
     if (!r) return res.status(404).json({ error: "Esa presentación ya no existe en el producto" })
     res.json({ ok: true, precio, antes: r.antes, marca: r.marca, preciosActualizados: r.marcas })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// Aplicar una propuesta de Tianguis IA ya revisada por el usuario.
+app.post("/api/ia/aplicar", exigeNivel("directivo"), async (req, res) => {
+  const id = String(req.body?.id ?? "")
+  if (!id) return res.status(400).json({ error: "Falta la propuesta" })
+  try {
+    const r = await iaAplicarPropuesta(id, quienCambia(req))
+    if (r.error) return res.status(404).json(r)
+    res.json(r)
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 

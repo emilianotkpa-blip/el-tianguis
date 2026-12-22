@@ -5249,3 +5249,30 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .cal-leyenda span { display: inline-flex; align-items: center; gap: 6px; }
 .cal-leyenda i { width: 10px; height: 10px; border-radius: 3px; }
 @media (max-width: 760px) { .cal-chip { display: none; } .cal-dia { min-height: 70px; } }
+
+/* Tianguis IA · tarjeta de cambios propuestos */
+.ia-estado { font-style: normal; font-size: 12px; color: var(--text-muted); margin-left: 6px; }
+.ia-prop { margin-top: 10px; background: var(--surface, #fff); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; min-width: min(460px, 70vw); }
+.ia-prop.pendiente { border-color: color-mix(in srgb, var(--wine-700) 40%, var(--border)); }
+.ia-prop-head { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border-bottom: 1px solid var(--border); }
+.ia-prop-ico { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; background: color-mix(in srgb, var(--wine-700) 12%, transparent); color: var(--wine-700); flex-shrink: 0; }
+.ia-prop-tit { font-weight: 600; font-size: 13px; }
+.ia-prop-sub { font-size: 11.5px; color: var(--text-muted); }
+.ia-prop-lista { max-height: 340px; overflow: auto; }
+.ia-prop-prod { padding: 8px 12px; border-bottom: 1px solid var(--border); }
+.ia-prop-prod:last-child { border-bottom: 0; }
+.ia-prop-nombre { font-weight: 600; font-size: 12.5px; margin-bottom: 4px; }
+.ia-prop-nombre .mono { font-family: var(--font-mono); color: var(--text-muted); font-weight: 400; margin-right: 4px; }
+.ia-prop-linea { display: grid; grid-template-columns: minmax(120px, 1.2fr) auto 12px auto; gap: 8px; align-items: center; font-size: 12.5px; padding: 2px 0; }
+.ia-prop-campo { color: var(--text-muted); }
+.ia-prop-antes { color: var(--text-muted); text-decoration: line-through; font-family: var(--font-mono); font-size: 12px; }
+.ia-prop-despues { font-weight: 600; color: var(--wine-700); font-family: var(--font-mono); font-size: 12px; }
+.ia-prop-linea svg { color: var(--text-muted); }
+.ia-prop-avisos { padding: 8px 12px; background: color-mix(in srgb, #c8961e 10%, transparent); font-size: 12px; display: flex; flex-direction: column; gap: 3px; }
+.ia-prop-avisos svg { color: #a77a12; vertical-align: -1px; }
+.ia-prop-acciones { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); }
+.ia-prop-fin { padding: 9px 12px; font-size: 12.5px; border-top: 1px solid var(--border); color: var(--text-muted); }
+.ia-prop-fin.ok { color: #2f7f4f; background: color-mix(in srgb, #2f7f4f 8%, transparent); display: flex; gap: 6px; align-items: center; }
+.ia-prop-fin.mal { color: var(--danger, #b3261e); }
+.ia-prop.cancelada .ia-prop-lista, .ia-prop.cancelada .ia-prop-head { opacity: .55; }
+.ia-input { max-height: 180px; overflow-y: auto; }

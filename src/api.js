@@ -86,6 +86,8 @@ export const getNextCodigo      = ()       => apiFetch("/api/catalogo/next-codig
 export const patchProducto      = (id, b)  => apiFetch(`/api/catalogo/${id}`, patch(b))
 // Corrige el precio desde Ventas y deja la marca de "actualizado"
 export const actualizarPrecio   = (id, b)  => apiFetch(`/api/catalogo/${id}/precio`, patch(b))
+// Tianguis IA: aplicar una propuesta de cambios ya revisada
+export const aplicarPropuestaIA = (id) => apiFetch(`/api/ia/aplicar`, json({ id }))
 export const asignarCodigo     = (id, b)  => apiFetch(`/api/catalogo/${id}/codigo`, json(b))
 // Agrega la venta por pieza a un producto que no la tiene (desde Ventas)
 export const agregarPieza       = (id, b)  => apiFetch(`/api/catalogo/${id}/pieza`, json(b))

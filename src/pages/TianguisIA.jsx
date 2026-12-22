@@ -1,7 +1,9 @@
 import { useState, useRef, useEffect } from "react"
 import Icon from "../components/Icon"
+import { aplicarPropuestaIA } from "../api"
+import { fmtMoney } from "../utils"
 
-const WELCOME = "¡Hola! Soy **Tianguis IA**. Veo el catálogo con las existencias de cada sucursal, las ventas del día y del mes, los pedidos en curso y quién está en el equipo."
+const WELCOME = "¡Hola! Soy **Tianguis IA**. Veo el catálogo con las existencias de cada sucursal, las ventas del día y del mes, los pedidos en curso y quién está en el equipo.\n\nTambién puedo **cambiar productos** por ti: nombre, código de barras, piezas y precios. Pídemelo o pégame una lista de precios; te enseño los cambios y tú los confirmas."
 
 // Ejemplos para arrancar. Van aparte del mensaje y se pulsan: si no se dice
 // qué sabe, la gente pregunta cualquier cosa, se topa con un "no tengo acceso"
@@ -11,6 +13,7 @@ const SUGERENCIAS = [
   "¿Qué se agotó en las dos tiendas?",
   "¿Cuánto llevamos vendido hoy?",
   "¿Qué pedidos están en camino?",
+  "Ponle el código 7501234567890 a la caja de 7x7 lisa negra",
 ]
 
 // El modelo responde en markdown. Se interpreta a JSX (nunca a HTML crudo:
@@ -57,7 +60,75 @@ function renderMarkdown(contenido) {
   })
 }
 
-function Message({ msg, isStreaming }) {
+// Tarjeta con los cambios que propone la IA: nada se guarda hasta que la
+// persona presiona "Confirmar cambios".
+function PropuestaCard({ prop, onEstado }) {
+  const [ocupado, setOcupado] = useState(false)
+  const valor = (l, v) => l.dinero ? fmtMoney(v) : String(v ?? "—")
+  const confirmar = async () => {
+    setOcupado(true)
+    try {
+      const r = await aplicarPropuestaIA(prop.id)
+      onEstado(r.errores?.length ? { estado: "parcial", errores: r.errores, hechos: r.hechos } : { estado: "aplicada", hechos: r.hechos })
+    } catch (err) {
+      onEstado({ estado: "error", errores: [err.message] })
+    } finally { setOcupado(false) }
+  }
+  const totalLineas = prop.productos.reduce((s, p) => s + p.lineas.length, 0)
+  return (
+    <div className={`ia-prop ${prop.estado ?? "pendiente"}`}>
+      <div className="ia-prop-head">
+        <span className="ia-prop-ico"><Icon name="edit" size={13} /></span>
+        <div>
+          <div className="ia-prop-tit">{prop.resumen || "Cambios al catálogo"}</div>
+          <div className="ia-prop-sub">{prop.productos.length} producto{prop.productos.length === 1 ? "" : "s"} · {totalLineas} cambio{totalLineas === 1 ? "" : "s"}</div>
+        </div>
+      </div>
+      <div className="ia-prop-lista">
+        {prop.productos.map(p => (
+          <div key={p.codigo} className="ia-prop-prod">
+            <div className="ia-prop-nombre"><span className="mono">{String(p.codigo).padStart(4, "0")}</span> {p.nombre}</div>
+            {p.lineas.map((l, i) => (
+              <div key={i} className="ia-prop-linea">
+                <span className="ia-prop-campo">{l.campo}</span>
+                <span className="ia-prop-antes">{valor(l, l.antes)}</span>
+                <Icon name="chevronRight" size={11} />
+                <span className="ia-prop-despues">{valor(l, l.despues)}</span>
+              </div>
+            ))}
+          </div>
+        ))}
+      </div>
+      {prop.avisos?.length > 0 && (
+        <div className="ia-prop-avisos">
+          {prop.avisos.map((a, i) => <div key={i}><Icon name="alert" size={11} /> {a}</div>)}
+        </div>
+      )}
+      {(!prop.estado || prop.estado === "pendiente") && (
+        <div className="ia-prop-acciones">
+          <button className="btn btn-default btn-sm" disabled={ocupado} onClick={() => onEstado({ estado: "cancelada" })}>Cancelar</button>
+          <button className="btn btn-wine btn-sm" disabled={ocupado} onClick={confirmar}>
+            <Icon name="check" size={13} /> {ocupado ? "Guardando…" : "Confirmar cambios"}
+          </button>
+        </div>
+      )}
+      {prop.estado === "aplicada" && <div className="ia-prop-fin ok"><Icon name="check" size={13} /> Listo: se guardaron los cambios. Los precios ya salen con la nubecita en Ventas.</div>}
+      {prop.estado === "cancelada" && <div className="ia-prop-fin">Cancelada: no se cambió nada.</div>}
+      {(prop.estado === "parcial" || prop.estado === "error") && (
+        <div className="ia-prop-fin mal">
+          {prop.hechos?.length ? `Se guardaron ${prop.hechos.length}; ` : ""}no se pudo con:
+          {prop.errores?.map((e, i) => <div key={i}>· {e}</div>)}
+        </div>
+      )}
+    </div>
+  )
+}
+
+// Lo que se le cuenta al modelo de cada tarjeta, para que sepa en qué quedó.
+const notaPropuestas = (m) => (m.propuestas ?? []).map(p =>
+  `\n[Propuesta "${p.resumen}": ${{ aplicada: "el usuario la confirmó y se guardó", cancelada: "el usuario la canceló, no se cambió nada", parcial: "se guardó en parte", error: "falló al guardar" }[p.estado] ?? "esperando que el usuario confirme"}]`).join("")
+
+function Message({ msg, isStreaming, onPropuesta }) {
   return (
     <div className={`ia-msg ${msg.role}`}>
       {msg.role === "assistant" && (
@@ -69,8 +140,9 @@ function Message({ msg, isStreaming }) {
         {msg.content
           ? renderMarkdown(msg.content)
           : isStreaming
-            ? <span className="ia-typing"><span /><span /><span /></span>
+            ? <span className="ia-typing"><span /><span /><span />{msg.estado && <em className="ia-estado">{msg.estado}</em>}</span>
             : null}
+        {msg.propuestas?.map((p, i) => <PropuestaCard key={p.id} prop={p} onEstado={(cambio) => onPropuesta(i, cambio)} />)}
       </div>
     </div>
   )
@@ -126,8 +198,8 @@ export default function TianguisIAPage() {
         },
         body: JSON.stringify({
           messages: history
-            .filter((m) => m.content)
-            .map((m) => ({ role: m.role, content: m.content })),
+            .filter((m) => m.content || m.propuestas?.length)
+            .map((m) => ({ role: m.role, content: (m.content || "") + notaPropuestas(m) })),
         }),
       })
 
@@ -136,27 +208,26 @@ export default function TianguisIAPage() {
       const reader = res.body.getReader()
       const decoder = new TextDecoder()
 
+      // Un evento puede llegar partido entre dos lecturas (una propuesta
+      // larga, sobre todo): se guarda el pedazo hasta que llega completo.
+      let resto = ""
+      const ultimo = (fn) => setMessages((m) => [...m.slice(0, -1), fn(m[m.length - 1])])
       while (true) {
         const { done, value } = await reader.read()
         if (done) break
 
-        const lines = decoder.decode(value).split("\n")
+        resto += decoder.decode(value, { stream: true })
+        const lines = resto.split("\n")
+        resto = lines.pop()
         for (const line of lines) {
           if (!line.startsWith("data: ")) continue
           const payload = line.slice(6)
           if (payload === "[DONE]") continue
-          try {
-            const { text: chunk, error: apiErr } = JSON.parse(payload)
-            if (apiErr) throw new Error(apiErr)
-            if (chunk) {
-              setMessages((m) => {
-                const last = m[m.length - 1]
-                return [...m.slice(0, -1), { ...last, content: last.content + chunk }]
-              })
-            }
-          } catch (e) {
-            if (e.message !== "Unexpected end of JSON input") throw e
-          }
+          const ev = JSON.parse(payload)
+          if (ev.error) throw new Error(ev.error)
+          if (ev.text) ultimo(last => ({ ...last, content: last.content + ev.text, estado: null }))
+          if (ev.estado) ultimo(last => ({ ...last, estado: ev.estado }))
+          if (ev.propuesta) ultimo(last => ({ ...last, estado: null, propuestas: [...(last.propuestas ?? []), { ...ev.propuesta, estado: "pendiente" }] }))
         }
       }
     } catch (err) {
@@ -171,6 +242,19 @@ export default function TianguisIAPage() {
       inputRef.current?.focus()
     }
   }
+
+  // El campo crece con el texto: así cabe una lista pegada de Excel.
+  useEffect(() => {
+    const t = inputRef.current
+    if (!t) return
+    t.style.height = "auto"
+    t.style.height = Math.min(t.scrollHeight, 180) + "px"
+  }, [input])
+
+  const cambiarPropuesta = (iMsg) => (iProp, cambio) =>
+    setMessages((m) => m.map((msg, i) => i !== iMsg ? msg : {
+      ...msg, propuestas: msg.propuestas.map((p, j) => j === iProp ? { ...p, ...cambio } : p),
+    }))
 
   const handleKey = (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -210,6 +294,7 @@ export default function TianguisIAPage() {
               key={i}
               msg={m}
               isStreaming={loading && i === messages.length - 1}
+              onPropuesta={cambiarPropuesta(i)}
             />
           ))}
 
@@ -237,7 +322,7 @@ export default function TianguisIAPage() {
           <textarea
             ref={inputRef}
             className="ia-input"
-            placeholder={anchoDeTelefono ? "Escribe tu pregunta…" : "Escribe tu pregunta… (Enter para enviar, Shift+Enter para nueva línea)"}
+            placeholder={anchoDeTelefono ? "Escribe o pega una lista…" : "Pregunta, pide un cambio o pega una lista de precios… (Enter envía · Shift+Enter nueva línea)"}
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKey}
