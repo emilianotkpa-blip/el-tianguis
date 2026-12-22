@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import Icon from "../components/Icon"
+import NuevoEnvio from "../components/NuevoEnvio"
 import { SUCURSALES } from "../data"
 import { getCatalogo, getPedidosMercancia, postPedidoMercancia } from "../api"
 import { todayISO, fmtDateTime } from "../utils"
@@ -244,8 +245,9 @@ function ChecklistPanel({ checklist, onChange, readOnly }) {
 }
 
 // ── CONFIRM MODAL ─────────────────────────────────────
-function ConfirmModal({ titulo, descripcion, usuarios, onConfirm, onCancel }) {
+function ConfirmModal({ titulo, descripcion, usuarios, onConfirm, onCancel, pedirRecibio }) {
   const [nombre,  setNombre]  = useState("")
+  const [recibio, setRecibio] = useState("")
   const [pass,    setPass]    = useState("")
   const [err,     setErr]     = useState("")
   const [faltan,  setFaltan]  = useState(null)
@@ -257,7 +259,7 @@ function ConfirmModal({ titulo, descripcion, usuarios, onConfirm, onCancel }) {
     if (!nombre) { setErr("Selecciona quién confirma"); return }
     if (!pass)   { setErr("Ingresa tu contraseña"); return }
     setErr(""); setLoading(true)
-    const res = await onConfirm({ nombre, contrasena: pass, forzar })
+    const res = await onConfirm({ nombre, contrasena: pass, forzar, ...(pedirRecibio ? { recibio } : {}) })
     if (res?.faltantes?.length) {
       setFaltan(res.faltantes); setErr(res.error ?? ""); setLoading(false); return
     }
@@ -269,6 +271,13 @@ function ConfirmModal({ titulo, descripcion, usuarios, onConfirm, onCancel }) {
       <div className="pm-modal">
         <h3 className="pm-modal-title">{titulo}</h3>
         {descripcion && <p className="pm-modal-desc">{descripcion}</p>}
+
+        {pedirRecibio && (
+          <div className="pm-modal-field">
+            <label>¿A quién se le dejó en la sucursal?</label>
+            <input className="pm-modal-input" value={recibio} onChange={e => setRecibio(e.target.value)} placeholder="Nombre de quien recibió (opcional)" />
+          </div>
+        )}
 
         <div className="pm-modal-field">
           <label>¿Quién confirma?</label>
@@ -432,6 +441,13 @@ function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
               <span>{pedido.Observaciones}</span>
             </div>
           )}
+          {meta.envio && (
+            <div className="pm-envio-datos">
+              <span><Icon name="truck" size={12} /> Lo lleva <strong>{meta.chofer}</strong>{meta.vehiculo ? ` · ${meta.vehiculo}` : ""}</span>
+              <span><Icon name="user" size={12} /> Lo mandó <strong>{meta.envia || "—"}</strong>{meta.cargado?.hora ? ` · cargado ${meta.cargado.hora}` : ""}</span>
+              <span><Icon name="barcode" size={12} /> Escaneado en bodega</span>
+            </div>
+          )}
           <TruckRoute estado={norm} destinoLabel={destLabel} timers={timers} />
           <StepBar estado={norm} />
 
@@ -459,7 +475,9 @@ function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
           {meta.confirmacion_entrega && (
             <div className="pm-confirm-info">
               <Icon name="check" size={12} />
-              Recibido por <strong>{meta.confirmacion_entrega.nombre}</strong> · {meta.confirmacion_entrega.hora}
+              {meta.confirmacion_entrega.recibio
+                ? <>Se le dejó a <strong>{meta.confirmacion_entrega.recibio}</strong> · confirmó {meta.confirmacion_entrega.nombre}</>
+                : <>Recibido por <strong>{meta.confirmacion_entrega.nombre}</strong></>} · {meta.confirmacion_entrega.hora}
             </div>
           )}
           {meta.confirmacion_regreso && (
@@ -529,6 +547,7 @@ function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
             ? `Confirma que la mercancía llegó a ${destLabel}. El stock se actualizará automáticamente.`
             : "Confirma que el repartidor regresó a bodega."}
           usuarios={usuariosConfirmar}
+          pedirRecibio={confirm.accion === "confirmar_entrega" && esBodega}
           onConfirm={handleConfirm}
           onCancel={() => setConfirm(null)}
         />
@@ -539,9 +558,12 @@ function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
 
 // ── BODEGA VIEW ───────────────────────────────────────
 function BodegaView({ user, usuarios, pedidos, onRefresh, addToast }) {
+  const [nuevo, setNuevo] = useState(false)
   const active  = pedidos.filter(p => !["finalizado", "recibido"].includes(p.Estado ?? ""))
   const history = pedidos.filter(p => ["finalizado", "recibido"].includes(p.Estado ?? ""))
   const nuevos  = active.filter(p => ["solicitado", "en tránsito"].includes(p.Estado ?? "solicitado")).length
+
+  if (nuevo) return <NuevoEnvio user={user} usuarios={usuarios} addToast={addToast} onCerrar={() => setNuevo(false)} onListo={() => { setNuevo(false); onRefresh() }} />
 
   return (
     <div className="page">
@@ -550,12 +572,17 @@ function BodegaView({ user, usuarios, pedidos, onRefresh, addToast }) {
           <h1 className="page-title">Pedidos de Mercancía</h1>
           <p className="page-subtitle">Gestión de envíos · Bodega</p>
         </div>
-        {nuevos > 0 && (
-          <div className="pm-nuevos-badge">
-            <Icon name="bell" size={13} />
-            {nuevos} solicitud{nuevos > 1 ? "es" : ""} nueva{nuevos > 1 ? "s" : ""}
-          </div>
-        )}
+        <div className="page-actions">
+          {nuevos > 0 && (
+            <div className="pm-nuevos-badge">
+              <Icon name="bell" size={13} />
+              {nuevos} solicitud{nuevos > 1 ? "es" : ""} nueva{nuevos > 1 ? "s" : ""}
+            </div>
+          )}
+          <button className="btn btn-wine" onClick={() => setNuevo(true)}>
+            <Icon name="truck" size={14} /> Nuevo envío
+          </button>
+        </div>
       </div>
 
       {active.length === 0 ? (
@@ -563,6 +590,9 @@ function BodegaView({ user, usuarios, pedidos, onRefresh, addToast }) {
           <div style={{ textAlign: "center", padding: 56, color: "var(--text-muted)" }}>
             <Icon name="truck" size={36} />
             <div style={{ marginTop: 12, fontSize: 14 }}>Sin pedidos activos</div>
+            <button className="btn btn-wine btn-sm" style={{ marginTop: 16 }} onClick={() => setNuevo(true)}>
+              <Icon name="barcode" size={13} /> Armar un envío escaneando
+            </button>
           </div>
         </div>
       ) : (

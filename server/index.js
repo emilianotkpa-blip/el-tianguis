@@ -1694,6 +1694,48 @@ app.post("/api/pedidos-mercancia", exigeSucursal("destino"), async (req, res) =>
   }
 })
 
+// Envío que arma bodega por su cuenta (sin que la sucursal lo pida): lo que
+// se escaneó al subirlo al camión, quién lo manda y quién lo lleva. Nace en
+// "preparando" con la lista ya palomeada (lo escaneado es lo que va arriba),
+// listo para "Iniciar envío". De ahí sigue el mismo camino que un pedido.
+app.post("/api/pedidos-mercancia/envio", async (req, res) => {
+  const { destino, items, envia, chofer, vehiculo, observaciones } = req.body ?? {}
+  const dest = normalizaSucursal(destino)
+  if (!dest || dest === "bodega") return res.status(400).json({ error: "Elige a qué sucursal va" })
+  const lineas = (Array.isArray(items) ? items : [])
+    .map(it => ({
+      sku: String(it.sku ?? ""), name: String(it.name ?? it.nombre ?? ""),
+      presId: it.presId ?? "pieza", presLabel: it.presLabel ?? "Pieza",
+      factor: Number(it.factor) || 1, nivel: it.nivel ?? "pieza", qty: Math.max(0, parseInt(it.qty, 10) || 0),
+    }))
+    .filter(it => it.sku && it.qty > 0)
+  if (!lineas.length) return res.status(400).json({ error: "Escanea al menos un producto" })
+  if (!String(chofer ?? "").trim()) return res.status(400).json({ error: "Falta quién lo lleva" })
+  try {
+    const rows = await nocoGet(T.pedidosMercancia, "&fields=Folio")
+    const nums = rows.map(r => Number(r.Folio?.match(/PM-(\d+)/i)?.[1])).filter(Boolean)
+    const folio = `PM-${String((nums.length ? Math.max(...nums) : 0) + 1).padStart(4, "0")}`
+    const nombreDest = SUCURSALES_NOMBRE[dest] ?? dest
+    const quien = String(envia || req.usuario?.nombre || "").trim()
+    await nocoPost(T.pedidosMercancia, {
+      Folio: folio, Fecha: fechaNegocio(), Proveedor: "Bodega", Destino: nombreDest,
+      Estado: "preparando", FechaEntrega: null, Total: 0,
+      Items_JSON: JSON.stringify(lineas),
+      Observaciones: String(observaciones ?? ""),
+      Meta_JSON: JSON.stringify({
+        ts_creado: Date.now(), origen: "bodega", envio: true,
+        envia: quien, chofer: String(chofer).trim(), vehiculo: String(vehiculo ?? "").trim(),
+        cargado: { hora: horaNegocio(), fecha: fechaNegocio(), por: quien },
+        checklist: lineas.map((it, i) => ({
+          id: `${it.sku}__${i}`, sku: it.sku, nombre: it.name, qty: it.qty, unidad: it.presLabel,
+          preparado: true, pendiente: false, nota: "escaneado al cargar",
+        })),
+      }),
+    })
+    res.json({ ok: true, folio })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
 app.patch("/api/pedidos-mercancia/:id", async (req, res) => {
   try {
     const id = parseInt(req.params.id)
@@ -1789,6 +1831,7 @@ const columnaSucursal = (v) => {
 }
 
 const SUCURSALES_VALIDAS = ["centro", "repostero", "bodega"]
+const SUCURSALES_NOMBRE = { centro: "Tianguis Centro", repostero: "Tianguis Repostero", bodega: "Bodega" }
 
 app.patch("/api/equipo/:id", exigeNivel("directivo"), async (req, res) => {
   const id = parseInt(req.params.id, 10)
@@ -1873,6 +1916,9 @@ app.post("/api/pedidos-mercancia/:id/avanzar", async (req, res) => {
       meta.timers = { ...(meta.timers ?? {}), fin_curso: Date.now() }
       meta.confirmacion_entrega = {
         nombre,
+        // En una sucursal sin sistema confirma quien llevó la mercancía y se
+        // anota a quién se la dejó.
+        recibio: String(req.body?.recibio ?? "").trim() || undefined,
         hora: horaNegocio(),
         fecha: fechaNegocio(),
       }
