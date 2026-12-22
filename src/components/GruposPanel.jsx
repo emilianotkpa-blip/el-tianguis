@@ -1,13 +1,17 @@
-import { useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
+import { motion, AnimatePresence, LayoutGroup, MotionConfig, useReducedMotion } from "framer-motion"
 import Icon from "./Icon"
 import { fmtMoney, fmtNum } from "../utils"
-import { asignarGrupo, precioGrupo, medidaGrupo } from "../api"
+import { asignarGrupo, precioGrupo } from "../api"
 import { coincide } from "../buscar"
 
 // Grupos de productos: cada miembro conserva su código y su inventario, pero
 // el precio se puede cambiar para todo el grupo de una vez (o uno por uno con
 // "Editar"). El grupo vive en el campo Grupo de cada producto.
 const clave = (s) => String(s ?? "").trim().toLowerCase()
+const espera = (ms) => new Promise(r => setTimeout(r, ms))
+const EASE_OUT = [0.22, 1, 0.36, 1]
+const EASE_IN  = [0.64, 0, 0.78, 0]
 const presActivas = (p) => (p.presentaciones ?? []).filter(x => x.activo !== false && x.label)
 
 export default function GruposPanel({ productos, addToast, onCambio, onEditar }) {
@@ -80,11 +84,18 @@ export default function GruposPanel({ productos, addToast, onCambio, onEditar })
 
 function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEditar }) {
   const { nombre, miembros } = grupo
+  const reduce = useReducedMotion()
   const [precios, setPrecios] = useState({})       // label → texto escrito
   const [ocupado, setOcupado] = useState(false)
   const [buscar, setBuscar] = useState("")
-  const [medida, setMedida] = useState("")
   const [elegidos, setElegidos] = useState([])     // productos por agregar, aún sin guardar
+  // Subida animada: los elegidos pasan a "Subiendo" (uno por uno), luego a
+  // "Listos" con palomita y al final suben a la nube.
+  const [fase, setFase] = useState("idle")         // idle | subiendo | nube
+  const [cola, setCola] = useState([])             // [{ p, estado: espera|subiendo }]
+  const [listos, setListos] = useState([])
+  const [recien, setRecien] = useState([])         // ids que acaban de entrar: llegan animados a la tabla
+  const finNube = useRef(null)
 
   // Presentaciones del grupo: la unión por nombre; el precio "actual" es el
   // que tienen todos, o "varios" si no coinciden
@@ -114,14 +125,46 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
   // Se van eligiendo varios (se marcan y aparecen abajo) y se guardan juntos
   const elegido = (p) => elegidos.some(x => x._id === p._id)
   const alternar = (p) => setElegidos(l => elegido(p) ? l.filter(x => x._id !== p._id) : [...l, p])
-  const agregarElegidos = () => {
-    if (!elegidos.length) return
-    const n = elegidos.length
-    correr(() => asignarGrupo({ grupo: nombre, ids: elegidos.map(p => p._id) }), () => {
-      setElegidos([]); setBuscar("")
-      return n === 1 ? `${elegidos[0].name} entró a ${nombre}` : `${n} productos entraron a ${nombre}`
-    })
+
+  const agregarElegidos = async () => {
+    if (!elegidos.length || fase !== "idle") return
+    const lote = elegidos
+    const pausa = (ms) => espera(reduce ? 0 : ms)
+    setOcupado(true)
+    setElegidos([]); setBuscar("")
+    setFase("subiendo"); setListos([])
+    setCola(lote.map(p => ({ p, estado: "espera" })))
+    await pausa(550)                                   // vuelan al bloque del medio
+
+    const fallidos = []
+    for (const p of lote) {
+      setCola(c => c.map(x => x.p._id === p._id ? { ...x, estado: "subiendo" } : x))
+      try {
+        await Promise.all([asignarGrupo({ grupo: nombre, ids: [p._id] }), pausa(280)])
+        setCola(c => c.filter(x => x.p._id !== p._id))
+        setListos(l => [...l, p])
+      } catch (e) {
+        fallidos.push(p)
+        setCola(c => c.filter(x => x.p._id !== p._id))
+        addToast({ kind: "err", msg: `${p.name}: ${e.message}` })
+      }
+      await pausa(90)
+    }
+    const ok = lote.filter(p => !fallidos.includes(p))
+    if (fallidos.length) setElegidos(fallidos)        // regresan para reintentar
+
+    if (!ok.length) { setFase("idle"); setListos([]); setOcupado(false); return }
+    await pausa(450)
+    // Se cierra el bloque del medio, "Listos" se extiende y todo sube a la nube.
+    // La nube avisa cuando terminó su giro con la palomita.
+    await new Promise(res => { finNube.current = res; setFase("nube") })
+    await onCambio?.()
+    setRecien(ok.map(p => p._id))
+    setFase("idle"); setListos([]); setOcupado(false)
+    addToast({ kind: "ok", msg: ok.length === 1 ? `${ok[0].name} entró a ${nombre}` : `${ok.length} productos entraron a ${nombre}` })
+    setTimeout(() => setRecien([]), 3200)
   }
+
   const sacar = (p) => correr(() => asignarGrupo({ grupo: "", ids: [p._id] }), `${p.name} salió del grupo`)
 
   const aplicar = (c) => {
@@ -134,14 +177,9 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
     })
   }
 
-  const crearMedida = () => {
-    const n = medida.replace(/\s+/g, " ").trim()
-    if (n.length < 2) return addToast({ kind: "err", msg: "Escribe el nombre de la medida, p. ej. Bolsa Polpusa 18x30" })
-    if (!miembros.length) return addToast({ kind: "err", msg: "Primero agrega al menos un producto al grupo para copiar sus precios" })
-    correr(() => medidaGrupo({ grupo: nombre, nombre: n }), (r) => { setMedida(""); return `${n} quedó con el código ${r.sku} y 100 de inventario` })
-  }
-
   const stock = (p) => p.stock ?? {}
+  const recienIdx = (p) => recien.indexOf(p._id)
+  const conBloques = elegidos.length > 0 || fase !== "idle"
 
   return (
     <div className={`grupo ${abierto ? "abierto" : ""}`}>
@@ -153,6 +191,7 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
       </button>
 
       {abierto && (
+        <MotionConfig reducedMotion="user">
         <div className="grupo-cuerpo">
           {columnas.length > 0 && (
             <div className="grupo-precios">
@@ -171,68 +210,196 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
             </div>
           )}
 
-          <table className="table tarjetas-movil grupo-tabla">
-            <thead>
-              <tr><th>Código</th><th>Producto</th><th className="num">Centro</th><th className="num">Repostero</th><th className="num">Bodega</th><th>Precios</th><th></th></tr>
-            </thead>
-            <tbody>
-              {miembros.length === 0 && <tr><td colSpan={7} className="muted">Sin productos todavía: búscalos abajo para agregarlos.</td></tr>}
-              {miembros.map(p => (
-                <tr key={p._id}>
-                  <td data-label="Código" className="mono">{p.sku}</td>
-                  <td data-label="Producto">{p.name}</td>
-                  <td data-label="Centro" className="num">{fmtNum(stock(p).centro ?? 0)}</td>
-                  <td data-label="Repostero" className="num">{fmtNum(stock(p).repostero ?? 0)}</td>
-                  <td data-label="Bodega" className="num">{fmtNum(stock(p).bodega ?? 0)}</td>
-                  <td data-label="Precios" className="grupo-precios-celda">
-                    {presActivas(p).map(x => <span key={x.id ?? x.label}>{x.label} {fmtMoney(Number(x.precio) || 0)}</span>)}
-                  </td>
-                  <td className="grupo-acciones">
-                    <button className="btn btn-ghost btn-sm" onClick={() => onEditar?.(p)} title="Cambiar solo este producto">Editar</button>
-                    <button className="btn btn-ghost btn-sm" disabled={ocupado} onClick={() => sacar(p)} title="Sacar del grupo (no se borra)">Sacar</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-
-          <div className="grupo-agregar">
-            <div className="grupo-buscar">
-              <input placeholder="Agregar productos: busca y marca varios…" value={buscar} onChange={e => setBuscar(e.target.value)} disabled={ocupado} />
-              {candidatos.length > 0 && (
-                <div className="grupo-sugerencias">
-                  {candidatos.map(p => (
-                    <button key={p._id} className={elegido(p) ? "elegido" : ""} onClick={() => alternar(p)} aria-pressed={elegido(p)}>
-                      <span className="grupo-check">{elegido(p) ? <Icon name="check" size={12} /> : null}</span>
-                      <span className="mono">{p.sku}</span> {p.name}
-                      {p.grupo ? <em className="muted"> · ahora en {p.grupo}</em> : null}
-                    </button>
-                  ))}
-                </div>
+          <div className="grupo-tabla-envoltura">
+            <AnimatePresence>
+              {recien.length > 0 && (
+                <motion.div className="grupo-nube-tabla" key="nube-tabla"
+                  initial={{ opacity: 0, y: -18, scale: 0.6 }}
+                  animate={{ opacity: 1, y: 0, scale: 1, transition: { type: "spring", stiffness: 260, damping: 18 } }}
+                  exit={{ opacity: 0, y: -12, scale: 0.8, transition: { duration: 0.3, ease: EASE_IN } }}>
+                  <Nube size={26} conPalomita />
+                  <span>{recien.length === 1 ? "1 producto agregado" : `${recien.length} productos agregados`}</span>
+                </motion.div>
               )}
-              {elegidos.length > 0 && (
-                <div className="grupo-elegidos">
-                  {elegidos.map(p => (
-                    <span key={p._id} className="grupo-chip">
-                      {p.name}
-                      <button onClick={() => alternar(p)} title="Quitar de la selección" aria-label={`Quitar ${p.name}`}><Icon name="x" size={10} /></button>
-                    </span>
-                  ))}
-                  <button className="btn btn-wine btn-sm" disabled={ocupado} onClick={agregarElegidos}>
-                    <Icon name="plus" size={13} /> {ocupado ? "Agregando…" : `Agregar ${elegidos.length} al grupo`}
-                  </button>
-                  <button className="btn btn-ghost btn-sm" disabled={ocupado} onClick={() => setElegidos([])}>Limpiar</button>
-                </div>
-              )}
-            </div>
-            <div className="grupo-medida">
-              <input placeholder="Medida que no existe, p. ej. Bolsa Polpusa 18x30" value={medida} onChange={e => setMedida(e.target.value)}
-                onKeyDown={e => { if (e.key === "Enter") crearMedida() }} disabled={ocupado} />
-              <button className="btn btn-default btn-sm" disabled={ocupado} onClick={crearMedida}><Icon name="plus" size={13} /> Dar de alta con los precios del grupo</button>
-            </div>
+            </AnimatePresence>
+            <table className="table tarjetas-movil grupo-tabla">
+              <thead>
+                <tr><th>Código</th><th>Producto</th><th className="num">Centro</th><th className="num">Repostero</th><th className="num">Bodega</th><th>Precios</th><th></th></tr>
+              </thead>
+              <tbody>
+                {miembros.length === 0 && <tr><td colSpan={7} className="muted">Sin productos todavía: búscalos abajo para agregarlos.</td></tr>}
+                {miembros.map(p => {
+                  const i = recienIdx(p)
+                  return (
+                    <motion.tr key={p._id} className={i >= 0 ? "grupo-fila-nueva" : ""}
+                      initial={i >= 0 ? { opacity: 0, y: -16 } : false}
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{ duration: 0.45, ease: EASE_OUT, delay: i >= 0 ? 0.35 + Math.min(i, 20) * 0.06 : 0 }}>
+                      <td data-label="Código" className="mono">{p.sku}</td>
+                      <td data-label="Producto">{p.name}</td>
+                      <td data-label="Centro" className="num">{fmtNum(stock(p).centro ?? 0)}</td>
+                      <td data-label="Repostero" className="num">{fmtNum(stock(p).repostero ?? 0)}</td>
+                      <td data-label="Bodega" className="num">{fmtNum(stock(p).bodega ?? 0)}</td>
+                      <td data-label="Precios" className="grupo-precios-celda">
+                        {presActivas(p).map(x => <span key={x.id ?? x.label}>{x.label} {fmtMoney(Number(x.precio) || 0)}</span>)}
+                      </td>
+                      <td className="grupo-acciones">
+                        <button className="btn btn-ghost btn-sm" onClick={() => onEditar?.(p)} title="Cambiar solo este producto">Editar</button>
+                        <button className="btn btn-ghost btn-sm" disabled={ocupado} onClick={() => sacar(p)} title="Sacar del grupo (no se borra)">Sacar</button>
+                      </td>
+                    </motion.tr>
+                  )
+                })}
+              </tbody>
+            </table>
           </div>
+
+          <LayoutGroup id={`grupo-${clave(nombre)}`}>
+            <div className="grupo-agregar">
+              <motion.div layout className="grupo-buscar">
+                <input placeholder="Agregar productos: busca y marca varios…" value={buscar} onChange={e => setBuscar(e.target.value)} disabled={fase !== "idle"} />
+                {candidatos.length > 0 && (
+                  <div className="grupo-sugerencias">
+                    {candidatos.map(p => (
+                      <button key={p._id} className={elegido(p) ? "elegido" : ""} onClick={() => alternar(p)} aria-pressed={elegido(p)}>
+                        <span className="grupo-check">{elegido(p) ? <Icon name="check" size={12} /> : null}</span>
+                        <span className="mono">{p.sku}</span> {p.name}
+                        {p.grupo ? <em className="muted"> · ahora en {p.grupo}</em> : null}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {elegidos.length > 0 && (
+                  <div className="grupo-elegidos">
+                    {elegidos.map(p => (
+                      <motion.span key={p._id} layoutId={`gm-${p._id}`} className="grupo-chip"
+                        initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }}
+                        transition={{ type: "spring", stiffness: 320, damping: 26 }}>
+                        {p.name}
+                        <button onClick={() => alternar(p)} title="Quitar de la selección" aria-label={`Quitar ${p.name}`}><Icon name="x" size={10} /></button>
+                      </motion.span>
+                    ))}
+                    <button className="btn btn-wine btn-sm" disabled={fase !== "idle"} onClick={agregarElegidos}>
+                      <Icon name="plus" size={13} /> {`Agregar ${elegidos.length} al grupo`}
+                    </button>
+                    <button className="btn btn-ghost btn-sm" disabled={fase !== "idle"} onClick={() => setElegidos([])}>Limpiar</button>
+                  </div>
+                )}
+              </motion.div>
+
+              <AnimatePresence initial={false}>
+                {conBloques && fase !== "nube" && (
+                  <motion.div key="medio" layout className="grupo-bloque grupo-bloque-medio"
+                    initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, scaleX: 0.2, transition: { duration: 0.35, ease: EASE_IN } }}
+                    style={{ originX: 1 }}>
+                    <div className="grupo-bloque-titulo">Subiendo {cola.length > 0 ? `(${cola.length})` : ""}</div>
+                    {cola.length === 0 && fase === "idle" && <p className="grupo-bloque-vacio">Aquí se van subiendo uno por uno</p>}
+                    <div className="grupo-bloque-lista">
+                      {cola.map(({ p, estado }) => (
+                        <motion.div key={p._id} layoutId={`gm-${p._id}`} className={`grupo-item ${estado}`}
+                          transition={{ type: "spring", stiffness: 260, damping: 26 }}>
+                          <span className="grupo-item-icono">{estado === "subiendo" ? <span className="grupo-giro" /> : <span className="grupo-punto" />}</span>
+                          <span className="grupo-item-nombre">{p.name}</span>
+                        </motion.div>
+                      ))}
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              <AnimatePresence initial={false}>
+                {conBloques && (
+                  <motion.div key="listos" layout className={`grupo-bloque grupo-bloque-listos ${fase === "nube" ? "en-nube" : ""}`}
+                    initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}
+                    transition={{ layout: { duration: 0.5, ease: EASE_OUT } }}>
+                    <div className="grupo-bloque-titulo">{fase === "nube" ? "Guardando en la nube" : `Listos ${listos.length ? `(${listos.length})` : ""}`}</div>
+                    {listos.length === 0 && fase === "idle" && <p className="grupo-bloque-vacio">Aquí llegan con su palomita</p>}
+                    {fase === "nube"
+                      ? <SubidaNube items={listos} onFin={() => { finNube.current?.(); finNube.current = null }} reduce={reduce} />
+                      : (
+                        <div className="grupo-bloque-lista">
+                          {listos.map(p => (
+                            <motion.div key={p._id} layoutId={`gm-${p._id}`} className="grupo-item listo"
+                              transition={{ type: "spring", stiffness: 260, damping: 26 }}>
+                              <motion.span className="grupo-item-icono ok" initial={{ scale: 0 }} animate={{ scale: 1 }}
+                                transition={{ type: "spring", stiffness: 420, damping: 16, delay: 0.15 }}>
+                                <Icon name="check" size={11} />
+                              </motion.span>
+                              <span className="grupo-item-nombre">{p.name}</span>
+                            </motion.div>
+                          ))}
+                        </div>
+                      )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          </LayoutGroup>
         </div>
+        </MotionConfig>
       )}
     </div>
+  )
+}
+
+// Todo lo de "Listos" sube a una nube; la nube baja al centro, gira y muestra
+// la palomita verde. Avisa con onFin cuando terminó, para seguir con la tabla.
+function SubidaNube({ items, onFin, reduce }) {
+  const [paso, setPaso] = useState("subir")   // subir | centro | palomita
+  const fin = useRef(onFin)
+  fin.current = onFin
+  useEffect(() => {
+    const subir = reduce ? 0 : 450 + Math.min(items.length, 20) * 55
+    const t = [
+      setTimeout(() => setPaso("centro"), subir),
+      setTimeout(() => setPaso("palomita"), subir + (reduce ? 0 : 900)),
+      setTimeout(() => fin.current?.(), subir + (reduce ? 300 : 1900)),
+    ]
+    return () => t.forEach(clearTimeout)
+  }, [])  // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div className="grupo-nube-escena">
+      <motion.div className="grupo-nube-grande"
+        initial={{ opacity: 0, scale: 0.4, y: 0 }}
+        animate={paso === "subir"
+          ? { opacity: 1, scale: 1, y: 0, rotate: 0 }
+          : { opacity: 1, scale: paso === "palomita" ? 1.12 : 1.25, y: 70, rotate: paso === "centro" ? 360 : 360 }}
+        transition={paso === "subir"
+          ? { type: "spring", stiffness: 240, damping: 18 }
+          : paso === "centro"
+            ? { y: { duration: 0.5, ease: EASE_OUT }, rotate: { duration: 0.85, ease: [0.65, 0, 0.35, 1] }, scale: { duration: 0.5 } }
+            : { type: "spring", stiffness: 300, damping: 14 }}>
+        <Nube size={54} conPalomita={paso === "palomita"} />
+      </motion.div>
+      <div className="grupo-nube-items">
+        {items.map((p, i) => (
+          <motion.div key={p._id} className="grupo-item listo"
+            initial={{ opacity: 1, y: 0, scale: 1 }}
+            animate={{ opacity: 0, y: -(48 + i * 34), scale: 0.3 }}
+            transition={{ duration: 0.55, ease: EASE_IN, delay: 0.15 + Math.min(i, 20) * 0.055 }}>
+            <span className="grupo-item-icono ok"><Icon name="check" size={11} /></span>
+            <span className="grupo-item-nombre">{p.name}</span>
+          </motion.div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function Nube({ size = 24, conPalomita = false }) {
+  return (
+    <svg className="grupo-nube-svg" width={size} height={size * 0.75} viewBox="0 0 64 48" aria-hidden="true">
+      <path d="M18 44h30a12 12 0 0 0 1.6-23.9A17 17 0 0 0 17.2 16 14 14 0 0 0 18 44z"
+        fill="var(--bg-elev)" stroke="currentColor" strokeWidth="3" strokeLinejoin="round" />
+      <AnimatePresence>
+        {conPalomita && (
+          <motion.path key="ok" d="M23 29l7 7 13-14" fill="none" stroke="var(--ok, #1f9d55)" strokeWidth="4.5"
+            strokeLinecap="round" strokeLinejoin="round"
+            initial={{ pathLength: 0, opacity: 0 }} animate={{ pathLength: 1, opacity: 1 }} transition={{ duration: 0.45, ease: EASE_OUT }} />
+        )}
+      </AnimatePresence>
+    </svg>
   )
 }

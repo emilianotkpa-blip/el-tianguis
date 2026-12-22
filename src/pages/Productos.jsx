@@ -200,6 +200,29 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
     return [...m.values()].sort((a, b) => a.localeCompare(b, "es"))
   }, [productos])
 
+  // Producto nuevo dentro de un grupo (p. ej. una medida que no tenía código):
+  // se copian tipo, presentaciones y precios de un producto del grupo.
+  const baseDelGrupo = useMemo(() => {
+    const g = String(form.grupo ?? "").trim().toLowerCase()
+    return g ? productos.find(p => String(p.grupo ?? "").trim().toLowerCase() === g) ?? null : null
+  }, [form.grupo, productos])
+  const copiarDelGrupo = () => {
+    const b = baseDelGrupo
+    if (!b) return
+    setForm(f => ({ ...f, tipo: b.tipo, marca: f.marca || b.marca || "", proveedor: f.proveedor || b.proveedor || "", costo: f.costo || b.costo || "", facturable: b.facturable !== false }))
+    setPresentaciones((b.presentaciones ?? []).map(x => ({
+      ...x,
+      activo:        x.activo !== false,
+      precio:        String(x.precio ?? ""),
+      codigoBarras:  "",
+      mayoreo:       x.mayoreo ?? false,
+      precioMayoreo: x.precioMayoreo ? String(x.precioMayoreo) : "",
+      contieneN:     x.contieneN || "",
+      contienePres:  x.contienePres || "",
+    })))
+    addToast({ kind: "ok", msg: `Copiado de ${b.name}: revisa el nombre y el código de barras` })
+  }
+
   const filtered = useMemo(() =>
     productos.filter((p) => {
       if (tipoFiltro !== "all" && p.tipo !== tipoFiltro) return false
@@ -771,6 +794,11 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
               <label>Grupo <span className="muted" style={{ fontWeight: 400 }}>(opcional: productos que valen lo mismo)</span></label>
               <input list="grupos-existentes" value={form.grupo} onChange={setF("grupo")} placeholder="Sin grupo" />
               <datalist id="grupos-existentes">{gruposNombres.map(g => <option key={g} value={g} />)}</datalist>
+              {!editing && baseDelGrupo && (
+                <button type="button" className="btn btn-default btn-sm" style={{ marginTop: 6, alignSelf: "flex-start" }} onClick={copiarDelGrupo}>
+                  Copiar tipo, presentaciones y precios de {baseDelGrupo.name}
+                </button>
+              )}
             </div>
             <div className="form-row"><label>Proveedor</label><input value={form.proveedor} onChange={setF("proveedor")} placeholder="Nombre del proveedor" /></div>
             <div className="form-row"><label>Stock mínimo</label><input type="number" value={form.min} onChange={setF("min")} /></div>
