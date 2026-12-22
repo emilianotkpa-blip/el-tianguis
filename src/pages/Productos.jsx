@@ -151,6 +151,10 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
     finally { setLoading(false) }
   }
   useEffect(() => { cargar() }, [])
+  // Recarga sin la pantalla de carga: lo usan los grupos para no cerrarse
+  const recargarCatalogo = async () => {
+    try { setProductos(await getCatalogo()) } catch (err) { addToast({ kind: "err", msg: err.message }) }
+  }
 
   // Solo gerencia y dirección la ven: el servidor responde 403 a los demás y
   // entonces simplemente no aparece la sección.
@@ -433,7 +437,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
         </div>
       </div>
 
-      {verGrupos && <GruposPanel productos={productos} addToast={addToast} onCambio={cargar} onEditar={openEdit} />}
+      {verGrupos && <GruposPanel productos={productos} addToast={addToast} onCambio={recargarCatalogo} onEditar={openEdit} />}
 
       {pendientes.length > 0 && (
         <div className="card pendientes-registro" style={{ marginBottom: 16 }}>

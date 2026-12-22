@@ -84,6 +84,7 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
   const [ocupado, setOcupado] = useState(false)
   const [buscar, setBuscar] = useState("")
   const [medida, setMedida] = useState("")
+  const [elegidos, setElegidos] = useState([])     // productos por agregar, aún sin guardar
 
   // Presentaciones del grupo: la unión por nombre; el precio "actual" es el
   // que tienen todos, o "varios" si no coinciden
@@ -100,7 +101,7 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
   const candidatos = useMemo(() => {
     const q = buscar.trim()
     if (q.length < 2) return []
-    return productos.filter(p => clave(p.grupo) !== clave(nombre) && (coincide(q, p.name, p.sku, p.codigoBarras) || p.sku === q.padStart(4, "0"))).slice(0, 8)
+    return productos.filter(p => clave(p.grupo) !== clave(nombre) && (coincide(q, p.name, p.sku, p.codigoBarras) || p.sku === q.padStart(4, "0"))).slice(0, 15)
   }, [buscar, productos, nombre])
 
   const correr = async (fn, ok) => {
@@ -110,7 +111,17 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
     finally { setOcupado(false) }
   }
 
-  const agregar = (p) => { setBuscar(""); correr(() => asignarGrupo({ grupo: nombre, ids: [p._id] }), `${p.name} entró a ${nombre}`) }
+  // Se van eligiendo varios (se marcan y aparecen abajo) y se guardan juntos
+  const elegido = (p) => elegidos.some(x => x._id === p._id)
+  const alternar = (p) => setElegidos(l => elegido(p) ? l.filter(x => x._id !== p._id) : [...l, p])
+  const agregarElegidos = () => {
+    if (!elegidos.length) return
+    const n = elegidos.length
+    correr(() => asignarGrupo({ grupo: nombre, ids: elegidos.map(p => p._id) }), () => {
+      setElegidos([]); setBuscar("")
+      return n === 1 ? `${elegidos[0].name} entró a ${nombre}` : `${n} productos entraron a ${nombre}`
+    })
+  }
   const sacar = (p) => correr(() => asignarGrupo({ grupo: "", ids: [p._id] }), `${p.name} salió del grupo`)
 
   const aplicar = (c) => {
@@ -187,15 +198,30 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
 
           <div className="grupo-agregar">
             <div className="grupo-buscar">
-              <input placeholder="Agregar producto existente: busca por nombre o código…" value={buscar} onChange={e => setBuscar(e.target.value)} disabled={ocupado} />
+              <input placeholder="Agregar productos: busca y marca varios…" value={buscar} onChange={e => setBuscar(e.target.value)} disabled={ocupado} />
               {candidatos.length > 0 && (
                 <div className="grupo-sugerencias">
                   {candidatos.map(p => (
-                    <button key={p._id} onClick={() => agregar(p)}>
+                    <button key={p._id} className={elegido(p) ? "elegido" : ""} onClick={() => alternar(p)} aria-pressed={elegido(p)}>
+                      <span className="grupo-check">{elegido(p) ? <Icon name="check" size={12} /> : null}</span>
                       <span className="mono">{p.sku}</span> {p.name}
                       {p.grupo ? <em className="muted"> · ahora en {p.grupo}</em> : null}
                     </button>
                   ))}
+                </div>
+              )}
+              {elegidos.length > 0 && (
+                <div className="grupo-elegidos">
+                  {elegidos.map(p => (
+                    <span key={p._id} className="grupo-chip">
+                      {p.name}
+                      <button onClick={() => alternar(p)} title="Quitar de la selección" aria-label={`Quitar ${p.name}`}><Icon name="x" size={10} /></button>
+                    </span>
+                  ))}
+                  <button className="btn btn-wine btn-sm" disabled={ocupado} onClick={agregarElegidos}>
+                    <Icon name="plus" size={13} /> {ocupado ? "Agregando…" : `Agregar ${elegidos.length} al grupo`}
+                  </button>
+                  <button className="btn btn-ghost btn-sm" disabled={ocupado} onClick={() => setElegidos([])}>Limpiar</button>
                 </div>
               )}
             </div>

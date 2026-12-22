@@ -4685,3 +4685,12 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .pieza-nueva-campos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .pieza-nueva-campos label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-xs); color: var(--text-muted); }
 .pieza-nueva-nota { margin: 0; font-size: var(--fs-xs); }
+.grupo-sugerencias button { display: flex; align-items: center; gap: 6px; }
+.grupo-sugerencias button.elegido { background: rgba(114,24,42,.08); font-weight: 600; }
+.grupo-check { width: 16px; height: 16px; flex: none; border: 1px solid var(--border-strong); border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; color: #fff; }
+.grupo-sugerencias button.elegido .grupo-check { background: var(--wine-700); border-color: var(--wine-700); }
+.grupo-elegidos { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.grupo-chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 999px; background: var(--bg-sunken); border: 1px solid var(--border); font-size: var(--fs-sm); }
+.grupo-chip button { background: none; border: 0; cursor: pointer; color: var(--text-muted); display: inline-flex; padding: 2px; }
+/* La lista de resultados va en línea (no flotando) para que se vean los elegidos */
+.grupo-sugerencias { position: static; margin-top: 4px; box-shadow: none; }
