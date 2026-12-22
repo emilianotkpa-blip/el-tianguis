@@ -4779,3 +4779,98 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .gastos-hora { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-xs); }
 .gastos-monto { font-family: var(--font-mono); font-weight: 700; }
 @media (max-width: 640px) { .gastos-fila { grid-template-columns: 56px 1fr auto; } .gastos-fila > :last-child { grid-column: 1 / -1; justify-self: end; } }
+
+/* ============ APERTURA DE CAJA ============ */
+.ap-telon { position: fixed; inset: 0; z-index: 900; display: grid; place-items: center; padding: 16px;
+  background: color-mix(in srgb, var(--wine-900) 45%, rgb(10 10 20 / 0.55)); backdrop-filter: blur(6px); }
+.ap-tarjeta { width: min(560px, 100%); max-height: calc(100vh - 32px); overflow-y: auto; background: var(--bg-elev);
+  border-radius: 20px; box-shadow: var(--shadow-lg); padding: 24px 26px 20px; }
+.ap-cabeza { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; }
+.ap-cabeza h2 { margin: 0; font-size: 22px; }
+.ap-cabeza p { margin: 2px 0 0; color: var(--text-muted); font-size: var(--fs-sm); }
+.ap-cabeza p::first-letter { text-transform: uppercase; }
+.ap-sol-chico { flex: none; width: 42px; height: 42px; border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, #ffc53d 0 42%, #ffe08a 43% 56%, #fff1c9 57%); box-shadow: 0 0 0 4px var(--gold-100); }
+.ap-cargando { padding: 18px 0; color: var(--text-muted); }
+.ap-anterior { display: flex; gap: 8px; align-items: flex-start; background: var(--bg-sunken); border-radius: var(--radius-md);
+  padding: 10px 12px; font-size: var(--fs-sm); color: var(--text-muted); margin-bottom: 16px; }
+.ap-anterior strong { color: var(--text); }
+.ap-anterior svg { flex: none; margin-top: 2px; }
+.ap-campo { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+.ap-monto { display: flex; align-items: center; gap: 6px; border: 2px solid var(--border-strong); border-radius: 14px;
+  padding: 6px 14px; background: var(--bg); transition: border-color .2s; }
+.ap-monto:focus-within { border-color: var(--wine-500); }
+.ap-monto-auto { background: var(--bg-sunken); border-style: dashed; }
+.ap-signo { font-size: 26px; font-weight: 700; color: var(--text-muted); }
+.ap-monto input { flex: 1; min-width: 0; border: 0; outline: 0; background: transparent; font-family: var(--font-mono);
+  font-size: 32px; font-weight: 800; color: var(--text); padding: 2px 0; }
+.ap-nota { margin-top: 6px; font-size: var(--fs-xs); color: var(--gold-700); }
+.ap-contar-toggle { display: inline-flex; align-items: center; gap: 6px; margin: 14px 0 4px; border: 0; background: none;
+  color: var(--wine-600); font-weight: 600; cursor: pointer; padding: 4px 0; }
+.ap-conteo { overflow: hidden; }
+.ap-conteo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; padding: 8px 0 4px; }
+.ap-cont { display: flex; flex-direction: column; align-items: center; gap: 6px; border: 1px solid var(--border);
+  border-radius: 12px; padding: 10px 8px; background: var(--bg); }
+.ap-cont-den { font-weight: 800; font-size: 16px; }
+.ap-cont-stepper { display: flex; align-items: center; gap: 4px; }
+.ap-cont-stepper button { width: 32px; height: 32px; border-radius: 50%; border: 1px solid var(--border-strong);
+  background: var(--bg-elev); font-size: 18px; line-height: 1; cursor: pointer; color: var(--text); }
+.ap-cont-stepper button:disabled { opacity: .35; cursor: default; }
+.ap-cont-stepper input { width: 48px; text-align: center; font-family: var(--font-mono); font-size: 18px; font-weight: 700;
+  border: 1px solid var(--border); border-radius: 8px; padding: 4px; background: var(--bg-elev); color: var(--text); }
+.ap-cont-sub { font-size: var(--fs-xs); color: var(--text-muted); font-family: var(--font-mono); }
+.ap-cont-monedas { background: var(--gold-100); border-color: transparent; }
+.ap-cont-input { display: flex; align-items: center; gap: 4px; font-weight: 700; }
+.ap-cont-input input { width: 88px; text-align: center; font-family: var(--font-mono); font-size: 18px; font-weight: 700;
+  border: 1px solid var(--border); border-radius: 8px; padding: 4px; background: var(--bg-elev); color: var(--text); }
+.ap-error { display: flex; gap: 6px; align-items: center; margin-top: 12px; color: var(--wine-600); font-size: var(--fs-sm); font-weight: 600; }
+.ap-pie { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 20px; }
+.ap-abrir { padding: 12px 20px; font-size: 16px; }
+.ap-pendiente { border: 1px solid color-mix(in srgb, var(--gold-500) 55%, transparent); background: color-mix(in srgb, var(--gold-100) 60%, var(--bg-elev));
+  border-radius: 14px; padding: 14px; }
+.ap-pendiente-titulo { display: flex; gap: 8px; align-items: flex-start; font-weight: 600; }
+.ap-pendiente-titulo svg { flex: none; margin-top: 2px; color: var(--gold-700); }
+.ap-pendiente p { margin: 6px 0 12px; font-size: var(--fs-sm); color: var(--text-muted); }
+.ap-quien { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.ap-quien-btn { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border-strong); background: var(--bg-elev);
+  border-radius: 999px; padding: 5px 12px 5px 5px; cursor: pointer; color: var(--text); font-weight: 600; }
+.ap-quien-btn.sel { border-color: var(--wine-500); box-shadow: 0 0 0 2px var(--wine-100); }
+.ap-quien-av { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--wine-600); color: #fff; font-size: 12px; }
+.ap-pendiente-fila { display: flex; gap: 8px; }
+.ap-pendiente-fila .input { flex: 1; }
+.ap-escena { display: flex; flex-direction: column; align-items: center; gap: 14px; padding: 6px 0 10px; }
+.ap-svg { width: 100%; max-width: 440px; height: auto; display: block; }
+.ap-escena-txt { margin: 0; font-size: 24px; }
+.ap-escena-sub { margin: 0; color: var(--text-muted); }
+.ap-listo { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 18px 0 6px; }
+.ap-listo h2 { margin: 12px 0 4px; font-size: 24px; }
+.ap-listo p { margin: 0; color: var(--text-muted); }
+.ap-check { width: 88px; height: 88px; }
+.ap-check circle { fill: #1f9d55; }
+.ap-check path { fill: none; stroke: #fff; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.ap-listo-botones { display: flex; gap: 10px; margin-top: 20px; }
+.caja-sin-abrir { display: flex; align-items: center; gap: 10px; padding: 10px 14px; margin-bottom: 14px; border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--gold-100) 70%, var(--bg-elev)); border: 1px solid color-mix(in srgb, var(--gold-500) 45%, transparent); }
+.caja-sin-abrir span { flex: 1; }
+
+/* Ticket de caja (apertura, corte, cierre): 58 mm, solo al imprimir */
+.ticket-caja { display: none; }
+@media print {
+  body.print-caja #root { display: none !important; }
+  body.print-caja .ticket-caja { display: block !important; width: 48mm; padding: 2mm 0 8mm; color: #000;
+    font-family: Arial, Helvetica, sans-serif; font-size: 11px; font-weight: 600; -webkit-font-smoothing: none; }
+  .ticket-caja * { color: #000 !important; }
+  .tc-empresa { text-align: center; font-size: 16px; font-weight: 900; letter-spacing: 1px; }
+  .tc-suc { text-align: center; font-size: 11px; font-weight: 800; }
+  .tc-titulo { text-align: center; font-size: 13px; font-weight: 900; margin: 3mm 0 1mm; border: 1.5px solid #000; padding: 1mm 0; }
+  .tc-fecha { display: flex; justify-content: space-between; font-size: 11px; }
+  .tc-sep { border-top: 1px dashed #000; margin: 2mm 0; }
+  .tc-sub { font-weight: 800; margin-top: 1mm; }
+  .tc-texto { font-size: 10.5px; margin: 1mm 0; }
+  .tc-fila { display: flex; justify-content: space-between; gap: 2mm; font-size: 11px; }
+  .tc-fuerte { font-size: 14px; font-weight: 900; margin-top: 1mm; }
+  .tc-firma { margin-top: 10mm; text-align: center; font-size: 10.5px; }
+  .tc-linea { border-top: 1px solid #000; margin: 0 4mm 1mm; }
+}
+.ap-cont-monedas { grid-column: 1 / -1; flex-direction: row; justify-content: center; gap: 14px; }
+@media print { .tc-fuerte span:first-child { font-size: 12px; white-space: nowrap; } .tc-fuerte span:last-child { white-space: nowrap; } }

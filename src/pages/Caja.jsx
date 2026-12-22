@@ -424,7 +424,7 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
 // "centro" se lee mal en una lista donde se mezclan las tres.
 const nombreSucursal = (s) => SUCURSALES.find(x => x.id === String(s ?? "").toLowerCase())?.name ?? (s || "—")
 
-export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, user }) {
+export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, user, estadoCaja, onAbrirCaja }) {
   // Dirección en "todas las sucursales": revisa la caja, pero no cobra
   const sinSucursal = !sucursalActiva
   const porQueNo    = sinSucursal ? "Elige una sucursal para cobrar" : undefined
@@ -818,6 +818,16 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
 
         {sinSucursal && vista === "cola" && (
           <ElegirSucursal accion="cobrar o hacer una venta rápida" onElegir={onElegirSucursal} />
+        )}
+
+        {estadoCaja && !estadoCaja.abierta && !estadoCaja.cerradaHoy && (
+          <div className="caja-sin-abrir" role="status">
+            <Icon name="lock" size={16} />
+            <span>{estadoCaja.pendiente
+              ? "La caja de un día anterior quedó abierta. Hay que cerrarla para abrir la de hoy."
+              : "La caja de hoy todavía no está abierta."}</span>
+            <button className="btn btn-wine btn-sm" onClick={onAbrirCaja}><Icon name="lockOpen" size={14} /> Abrir caja</button>
+          </div>
         )}
 
         {/* ── Vista Historial ────────────────────────── */}

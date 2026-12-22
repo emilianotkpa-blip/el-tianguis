@@ -2563,10 +2563,13 @@ async function gastosEntre(sucursal, desde, hasta = null) {
     .sort((a, b) => String(a.Hora).localeCompare(String(b.Hora)))
 }
 
+const inicioDelDia = (fecha) => new Date(`${fecha}T00:00:00${HAY_HUSOS ? "-06:00" : "Z"}`).toISOString()
+const finDelDia = (fecha) => new Date(new Date(inicioDelDia(fecha)).getTime() + 86_400_000).toISOString()
+
 // Lo que debería haber en el cajón ahora: fondo + efectivo cobrado − gastos
-async function resumenTurno(sucursal, turno) {
-  const desde = turno?.AbrioHora ?? new Date(`${fechaNegocio()}T00:00:00${HAY_HUSOS ? "-06:00" : "Z"}`).toISOString()
-  const [cobrado, gastos] = await Promise.all([efectivoCobrado(sucursal, desde), gastosEntre(sucursal, desde)])
+async function resumenTurno(sucursal, turno, hasta = null) {
+  const desde = turno?.AbrioHora ?? inicioDelDia(fechaNegocio())
+  const [cobrado, gastos] = await Promise.all([efectivoCobrado(sucursal, desde, hasta), gastosEntre(sucursal, desde, hasta)])
   const vivos = gastos.filter(g => !g.Anulado)
   const totalGastos = dinero(vivos.reduce((s, g) => s + (Number(g.Monto) || 0), 0))
   const fondo = dinero(turno?.FondoInicial)
@@ -2589,9 +2592,15 @@ app.get("/api/efectivo/turno", exigeNivel("cajero"), async (req, res) => {
     const resumen = await resumenTurno(sucursal, turno)
     const veEsperado = !req.usuario || nivelDe(req.usuario.rol) >= NIVEL_ROL.gerente
     if (!veEsperado) { delete resumen.efectivoCobrado; delete resumen.efectivoEsperado; delete resumen.notasEfectivo }
+    const hoy = fechaNegocio()
     res.json({
-      sucursal, hoy: fechaNegocio(),
+      sucursal, hoy,
       turno: turnoPublico(turno), resumen, veEsperado,
+      // abierta: hay caja de hoy · pendiente: quedó abierta la de otro día ·
+      // cerradaHoy: ya se abrió y se cerró hoy (no se vuelve a dar la bienvenida)
+      abierta: Boolean(turno && turno.Fecha === hoy),
+      pendiente: Boolean(turno && turno.Fecha !== hoy),
+      cerradaHoy: Boolean(!turno && anterior?.Fecha === hoy),
       ultimoCierre: anterior ? { fecha: anterior.Fecha, hora: anterior.CerroHora, por: anterior.CerroPor, totalDejado: dinero(anterior.TotalDejado), tipo: anterior.TipoCierre } : null,
     })
   } catch (err) { res.status(500).json({ error: err.message }) }
@@ -2643,6 +2652,70 @@ app.patch("/api/efectivo/gastos/:id/anular", exigeNivel("cajero"), async (req, r
     if (!esGerencia && !esSuyo) return res.status(403).json({ error: "Solo gerencia o quien lo registró (el mismo día) puede anularlo" })
     await nocoPatch(id, { Id: g.Id, Anulado: true, AnuladoPor: quienEsCaja(req).nombre })
     res.json({ ok: true })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── Apertura del día ───────────────────────────────────
+// Con cuánto empieza la caja. Puede venir solo el total o el conteo por
+// billete; si viene el conteo, manda el conteo (el total se calcula aquí).
+function fondoDe(body) {
+  const det = body?.detalle
+  if (det && typeof det === "object") {
+    const billetes = limpiarBilletes(det.billetes)
+    const monedas = Math.max(0, dinero(det.monedas))
+    return { total: dinero(sumaBilletes(billetes) + monedas), detalle: { billetes, monedas } }
+  }
+  return { total: dinero(body?.fondoInicial), detalle: null }
+}
+
+app.post("/api/efectivo/abrir", exigeNivel("cajero"), exigeSucursal(), async (req, res) => {
+  const sucursal = sucursalDe(req)
+  if (!sucursal) return res.status(400).json({ error: "Elige la sucursal" })
+  const { total, detalle } = fondoDe(req.body)
+  if (!(total >= 0) || total > 200000) return res.status(400).json({ error: "Revisa con cuánto empiezas" })
+  try {
+    const id = await tablaCaja("turnos")
+    const hoy = fechaNegocio()
+    const actual = await turnoActual(sucursal)
+    if (actual && actual.Fecha === hoy) {
+      return res.status(409).json({ error: `La caja ya la abrió ${actual.AbrioPor || "alguien"} hoy`, turno: turnoPublico(actual) })
+    }
+    if (actual) {
+      return res.status(409).json({ error: `La caja del ${actual.Fecha} no se cerró. Gerencia tiene que cerrarla primero.`, pendiente: turnoPublico(actual) })
+    }
+    const quien = quienEsCaja(req)
+    const fila = await nocoPost(id, {
+      Sucursal: sucursal, Fecha: hoy, Estado: "abierto",
+      AbrioPor: quien.nombre, AbrioEmail: quien.email, AbrioHora: new Date().toISOString(),
+      FondoInicial: total, FondoDetalle: detalle ? JSON.stringify(detalle) : "",
+    })
+    const [t] = await nocoGet(id, `&where=(Id,eq,${fila.Id})`)
+    res.json({ ok: true, turno: turnoPublico(t ?? { Id: fila.Id, Sucursal: sucursal, Fecha: hoy, Estado: "abierto", AbrioPor: quien.nombre, FondoInicial: total }) })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// La caja de un día anterior quedó abierta: antes de abrir la de hoy, alguien
+// de gerencia o dirección la cierra con su contraseña. Se cierra sin contar
+// (no hay quién cuente el efectivo de ayer); queda anotado para la bitácora.
+app.post("/api/efectivo/cerrar-pendiente", exigeNivel("cajero"), async (req, res) => {
+  const sucursal = sucursalDe(req)
+  if (!sucursal) return res.status(400).json({ error: "Elige la sucursal" })
+  const { nombre, contrasena } = req.body ?? {}
+  try {
+    const v = await verificarPersona(nombre, contrasena)
+    if (!v.ok) return rechazoDeVerificacion(res, v)
+    if (nivelDe(v.fila.Rol) < NIVEL_ROL.gerente) return res.status(403).json({ error: "Lo tiene que autorizar gerencia o dirección" })
+    const id = await tablaCaja("turnos")
+    const actual = await turnoActual(sucursal)
+    if (!actual || actual.Fecha === fechaNegocio()) return res.json({ ok: true, nada: true })
+    const r = await resumenTurno(sucursal, actual, finDelDia(actual.Fecha))
+    await nocoPatch(id, {
+      Id: actual.Id, Estado: "cerrado", TipoCierre: "sin_cierre",
+      CerroPor: v.fila.Nombre, CerroEmail: (v.fila.Gmail ?? "").toLowerCase(), CerroHora: new Date().toISOString(),
+      TotalGastos: r.totalGastos, EfectivoCobrado: r.efectivoCobrado, EfectivoEsperado: r.efectivoEsperado,
+      Notas: `No se cerró el ${actual.Fecha}. Lo cerró ${v.fila.Nombre} al abrir el día siguiente, sin contar el efectivo.`,
+    })
+    res.json({ ok: true, cerrado: actual.Fecha, por: v.fila.Nombre })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 

@@ -175,3 +175,5 @@ export const getTurnoCaja    = (sucursal) => apiFetch(`/api/efectivo/turno?sucur
 export const getGastosCaja   = (sucursal, fecha) => apiFetch(`/api/efectivo/gastos?sucursal=${encodeURIComponent(sucursal)}${fecha ? `&fecha=${fecha}` : ""}`)
 export const postGastoCaja   = (b) => apiFetch("/api/efectivo/gastos", json(b))
 export const anularGastoCaja = (id) => apiFetch(`/api/efectivo/gastos/${id}/anular`, patch({}))
+export const abrirTurnoCaja   = (b) => apiFetch("/api/efectivo/abrir", json(b))
+export const cerrarCajaPendiente = (b) => apiFetch("/api/efectivo/cerrar-pendiente", json(b))

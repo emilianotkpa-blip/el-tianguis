@@ -22,7 +22,8 @@ import PerfilPage from "./pages/Perfil"
 import { ComparadorProvider, ComparadorFlotante } from "./components/Comparador"
 import CajaPage from "./pages/Caja"
 import BásculaPage from "./pages/Balanza"
-import { getStats, getAlertas, getCatalogo, getClientes, getPrinters, printFolio } from "./api"
+import { getStats, getAlertas, getCatalogo, getClientes, getPrinters, printFolio, getTurnoCaja } from "./api"
+import AperturaCaja from "./components/AperturaCaja"
 import logoUrl from "./assets/logo.jpeg"
 import LogoAnimado from "./components/LogoAnimado"
 import { HOJAS, hojaGuardada, aplicarHoja, descargarAccesoCaja } from "./impresion"
@@ -279,6 +280,29 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
 
   const navTo = (p) => { setPage(p); sessionStorage.setItem("elt_page", p); setMenuAbierto(false) }
 
+  // ── Caja del día ──────────────────────────────────────
+  // Quien tiene acceso a caja y ya está en una sucursal concreta ve la
+  // bienvenida si la caja de hoy no se ha abierto. "Ahora no" la guarda
+  // para esta pestaña y este día; en Caja queda el botón para abrirla.
+  const sucCaja = user.sucursal && !esTodas(user.sucursal) ? user.sucursal : null
+  const conCaja = Boolean(sucCaja && puedeVer(user, "cajero"))
+  const [estadoCaja, setEstadoCaja] = useState(null)
+  const [aperturaVisible, setAperturaVisible] = useState(false)
+  const revisarCaja = useCallback(async (mostrar = true) => {
+    if (!conCaja) { setEstadoCaja(null); return }
+    try {
+      const e = await getTurnoCaja(sucCaja)
+      setEstadoCaja(e)
+      const omitida = sessionStorage.getItem(`elt_apertura_${sucCaja}_${e.hoy}`)
+      if (mostrar && !e.abierta && !e.cerradaHoy && !omitida) setAperturaVisible(true)
+    } catch { /* sin red o tablas aún no creadas: no se estorba la venta */ }
+  }, [conCaja, sucCaja])
+  useEffect(() => { setAperturaVisible(false); revisarCaja() }, [revisarCaja])
+  const aperturaDespues = () => {
+    if (estadoCaja?.hoy) sessionStorage.setItem(`elt_apertura_${sucCaja}_${estadoCaja.hoy}`, "1")
+    setAperturaVisible(false)
+  }
+
   const addToSharedCart = useCallback((item) => {
     setSharedCart(c => {
       const ex = c.find(it => it.key === item.key)
@@ -416,7 +440,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
       case "clientes":           return <ClientesPage addToast={addToast} />
       case "inventarios":        return <InventariosPage addToast={addToast} sucursalActiva={sucursalParaOperar(user.sucursal)} user={user} />
       // En "todas" la caja se puede revisar, pero no cobrar: sin sucursal llega null
-      case "caja":               return <CajaPage addToast={addToast} sucursalActiva={esTodas(user.sucursal) ? null : user.sucursal} onElegirSucursal={onCambiarSucursalDirecto} user={user} />
+      case "caja":               return <CajaPage addToast={addToast} sucursalActiva={esTodas(user.sucursal) ? null : user.sucursal} onElegirSucursal={onCambiarSucursalDirecto} user={user} estadoCaja={conCaja ? estadoCaja : null} onAbrirCaja={() => setAperturaVisible(true)} />
       case "balanza":            return <BásculaPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} sharedCartCount={sharedCart.length} onAddToVentas={(item) => { addToSharedCart(item); navTo("ventas") }} />
       case "utilidades":         return puedeVer(user, "directivo")
                                    ? <UtilidadesPage />
@@ -654,6 +678,15 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
           usuarioReal={usuarioReal} verComo={verComo}
           onElegir={(quien) => { onVerComo(quien); setVerComoAbierto(false) }}
           onCerrar={() => setVerComoAbierto(false)}
+        />
+      )}
+
+      {aperturaVisible && conCaja && (
+        <AperturaCaja
+          key={sucCaja}
+          user={user} sucursal={sucCaja} addToast={addToast}
+          onListo={() => { setAperturaVisible(false); revisarCaja(false) }}
+          onDespues={aperturaDespues}
         />
       )}
 
