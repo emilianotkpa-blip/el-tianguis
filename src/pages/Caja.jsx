@@ -138,7 +138,15 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
   })
   // Al llegar a la forma de pago, el cursor queda en el monto y seleccionado:
   // se teclea lo que dio el cliente y Enter.
-  useEffect(() => { if (step === 1) setTimeout(() => montoRef.current?.select(), 50) }, [step])
+  // select() sola no pone el cursor (Edge/Chrome no enfocan con select): hay
+  // que enfocar primero. Se repite un poco después por si la animación del
+  // paso o el botón con que se llegó se quedan con el foco.
+  useEffect(() => {
+    if (step !== 1) return
+    const listo = () => { const el = montoRef.current; if (!el || document.activeElement === el) return; el.focus({ preventScroll: true }); el.select() }
+    const t1 = setTimeout(listo, 30), t2 = setTimeout(listo, 200)
+    return () => { clearTimeout(t1); clearTimeout(t2) }
+  }, [step])
 
   const notaImpresaProps = cobradaLocal ? {
     folio: nota.Folio, fecha: nota.Fecha ?? todayISO(), hora: cobradaLocal.hora,
