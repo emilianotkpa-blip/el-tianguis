@@ -5190,3 +5190,9 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .pm-envio-datos strong { color: var(--text); }
 @media (prefers-reduced-motion: reduce) { .ne-scan-pulso { animation: none; } }
 .ne-datos .input { width: 100%; }
+
+/* Venta rápida: renglón de pago con el cursor */
+.vr-pago-fila { padding: 6px; border-radius: 12px; border: 1.5px solid transparent; transition: border-color .15s, background .15s; }
+.vr-pago-fila.activa { border-color: color-mix(in srgb, var(--wine-500) 55%, transparent); background: color-mix(in srgb, var(--wine-500) 5%, transparent); }
+.vr-ayuda { margin: -4px 0 10px; }
+.vr-item-pres .precio-editable { display: inline-flex; vertical-align: middle; }

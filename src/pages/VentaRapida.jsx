@@ -4,7 +4,9 @@ import Icon from "../components/Icon"
 import { useRejillaTeclado } from "../teclado"
 import PresPicker from "../components/PresPicker"
 import NotaImpresa from "../components/NotaImpresa"
-import { getCatalogo, postNota, cobrarNota, getPromos } from "../api"
+import { getCatalogo, postNota, cobrarNota, getPromos, actualizarPrecio, precioGrupo, getPerfil } from "../api"
+import PrecioEditable from "../components/PrecioEditable"
+import { puedeEditarPrecios } from "../../shared/roles"
 import { fmtMoney, todayISO, precioMenudeo, horaLocal } from "../utils"
 import { evaluarPromos } from "../promos"
 import { coincide } from "../buscar"
@@ -29,6 +31,18 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   const [cobrando, setCobrando]   = useState(false)
   const [cobrada, setCobrada]     = useState(null)   // { folio, pagos, totals, cambio, items }
   const searchRef = useRef(null)
+  const pagoRefs  = useRef([])
+  const folioRef  = useRef(null)
+  const [filaPago, setFilaPago] = useState(-1)   // renglón de pago con el cursor (-1: ninguno)
+
+  // ¿Puede cambiar precios? Igual que en Ventas: se pregunta al abrir para
+  // que el permiso que da dirección se note sin cerrar sesión.
+  const [editaPrecios, setEditaPrecios] = useState(() => puedeEditarPrecios(user))
+  useEffect(() => {
+    let vivo = true
+    getPerfil().then(p => { if (vivo && p?.gestionable) setEditaPrecios(puedeEditarPrecios(p)) }).catch(() => {})
+    return () => { vivo = false }
+  }, [user?.email])
 
   const suc = (sucursal || "centro").toLowerCase()
 
@@ -67,9 +81,12 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
 
   const setPagoField = (i, campo, val) =>
     setPagos(ps => ps.map((p, idx) => idx === i ? { ...p, [campo]: val } : p))
-  const addPago = () =>
+  const addPago = () => {
     // La nueva línea llega con lo que falta, que es lo que casi siempre se cobra
-    setPagos(ps => [...ps, { metodo: "Tarjeta", monto: falta > 0 ? falta.toFixed(2) : "" }])
+    const n = pagos.length
+    setPagos(ps => [...ps, { metodo: METODOS.find(m => !ps.some(p => p.metodo === m)) ?? "Efectivo", monto: falta > 0 ? falta.toFixed(2) : "" }])
+    setTimeout(() => irAPago(n), 30)
+  }
   const removePago = (i) => setPagos(ps => ps.filter((_, idx) => idx !== i))
 
   // ── Carrito ──────────────────────────────────────────
@@ -85,7 +102,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
       return [...c, {
         key, sku: p.sku, name: p.name, presId, presLabel: label,
         precio, factor, precioRef: precioMenudeo(p, factor),
-        nivel: pres?.nivel ?? "pieza",
+        nivel: pres?.nivel ?? "pieza", esMayoreo: !!pres?.esMayoreo,
         facturable: p.facturable !== false, qty: 1,
       }]
     })
@@ -93,6 +110,62 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
 
   const setQty = (key, q) =>
     setCart(c => q <= 0 ? c.filter(it => it.key !== key) : c.map(it => it.key === key ? { ...it, qty: q } : it))
+
+  // ── Precio editable con la nube, el mismo de Ventas ──────
+  // La marca de "actualizado" vive en el catálogo: la que se puso en Ventas se
+  // ve aquí y al revés (al abrir se recarga el catálogo).
+  const llaveDe = (it) => it.presId === "pieza" ? "base" : it.presId
+  const marcaDe = (it) => productos.find(p => p.sku === it.sku)?.preciosActualizados?.[llaveDe(it)] ?? null
+  const precioBloqueado = (it) => {
+    if (it.nivel !== "pieza") return false
+    const prod = productos.find(p => p.sku === it.sku)
+    const pres = prod?.presentaciones?.find(x => String(x.id) === String(it.presId).replace(/_may$/, ""))
+    return prod?.unidadBase === "gramo" || pres?.agregadaEn === "ventas"
+  }
+  const grupoDe = (it) => {
+    const g = String(productos.find(p => p.sku === it.sku)?.grupo ?? "").trim()
+    if (!g) return null
+    return { nombre: g, total: productos.filter(p => String(p.grupo ?? "").trim().toLowerCase() === g.toLowerCase()).length }
+  }
+  const guardarPrecio = async (it, nuevo, opciones = {}) => {
+    const prod = productos.find(p => p.sku === it.sku)
+    if (!prod) return
+    const presId  = it.presId === "pieza" ? null : String(it.presId).replace(/_may$/, "")
+    const mayoreo = !!it.esMayoreo || String(it.presId).endsWith("_may")
+    const campo   = mayoreo ? "precioMayoreo" : "precio"
+    const grupo   = opciones.todoGrupo ? String(prod.grupo ?? "").trim() : ""
+    try {
+      if (grupo) {
+        const presLabel = presId ? (prod.presentaciones.find(x => String(x.id) === presId)?.label ?? it.presLabel) : null
+        const r = await precioGrupo({ grupo, presId, presLabel, mayoreo, precio: nuevo, por: user?.name ?? "" })
+        const skus = new Set(r.actualizados.map(x => x.sku))
+        setCart(c => c.map(x => skus.has(x.sku) && x.presId === it.presId ? { ...x, precio: r.precio } : x))
+        getCatalogo().then(setProductos).catch(() => {})
+        addToast({ kind: "ok", msg: `${grupo}: ${it.presLabel} → ${fmtMoney(r.precio)} en ${skus.size} productos` })
+        return
+      }
+      const r = await actualizarPrecio(prod._id, { presId, mayoreo, precio: nuevo, por: user?.name ?? "" })
+      setCart(c => c.map(x => x.key === it.key ? { ...x, precio: r.precio } : x))
+      setProductos(prev => prev.map(p => {
+        if (p.sku !== it.sku) return p
+        const cambio = presId
+          ? { presentaciones: p.presentaciones.map(x => String(x.id) === presId ? { ...x, [campo]: r.precio } : x) }
+          : { [campo]: r.precio }
+        return { ...p, ...cambio, preciosActualizados: r.preciosActualizados ?? p.preciosActualizados }
+      }))
+      addToast({ kind: "ok", msg: `Precio actualizado: ${it.name} ${it.presLabel} → ${fmtMoney(r.precio)}` })
+    } catch (err) {
+      addToast({ kind: "err", msg: `No se guardó el precio: ${err.message}` })
+      throw err
+    }
+  }
+
+  // ── Del carrito al cobro sin mouse ───────────────────────
+  const irAPago = (i = 0) => {
+    const el = pagoRefs.current[i]
+    if (!el) return
+    setFilaPago(i); el.focus(); el.select()
+  }
 
   const elegirProducto = (p) => {
     if ((p.stock?.[suc] ?? 0) <= 0) return addToast({ kind: "warn", msg: `Sin stock: ${p.name}` })
@@ -222,17 +295,35 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   // Enter cobra cuando hay carrito y el buscador está vacío
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === "Escape" && !cobrada) return onClose()
+      if (e.key === "Escape" && !cobrada) {
+        // Desde el cobro, Esc regresa al buscador; sin nada en la nota, cierra.
+        if (pagoRefs.current.includes(e.target) || e.target === folioRef.current) { e.preventDefault(); setFilaPago(-1); searchRef.current?.focus(); return }
+        if (presProducto || document.querySelector(".pq-fondo, .precio-editable input")) return
+        if (!cart.length) return onClose()
+        searchRef.current?.focus(); return
+      }
       if (e.key !== "Enter" || e.repeat) return
       const tag = e.target?.tagName
       if (tag === "TEXTAREA" || tag === "BUTTON") return
       if (e.target?.closest?.(".select-wrap") || document.querySelector(".select-menu")) return
       if (presProducto) return
+      // Solo mandan el buscador, los montos y el folio: el Enter del precio o
+      // de la cantidad es de su propio campo.
+      if (tag === "INPUT" && ![searchRef.current, folioRef.current, ...pagoRefs.current].includes(e.target)) return
       // Enter desde un campo de monto cobra si la cuenta ya cuadra
-      if (tag === "INPUT" && e.target !== searchRef.current && !puedeCobrar) return
+      if (tag === "INPUT" && e.target !== searchRef.current && !puedeCobrar) {
+        if (!pagoRefs.current.includes(e.target)) return
+        e.preventDefault()
+        if (tieneTarjeta && !folioTerminal.trim()) { folioRef.current?.focus(); return }
+        if (falta > 0) addToast({ kind: "warn", msg: `Faltan ${fmtMoney(falta)}: escríbelo o agrega otra forma de pago con +` })
+        return
+      }
       if (cobrada) { e.preventDefault(); nuevaVenta(); return }
       if (search.trim()) return                                        // lo maneja el buscador
       e.preventDefault()
+      // Enter en el buscador con productos en la nota: pasa al cobro (forma de
+      // pago y cuánto da el cliente). Enter en el cobro: cobra.
+      if (e.target === searchRef.current && cart.length) return irAPago(0)
       cobrar()
     }
     document.addEventListener("keydown", onKey)
@@ -334,7 +425,11 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                   <div key={it.key} className="vr-item">
                     <div style={{ minWidth: 0 }}>
                       <div className="vr-item-name">{it.name}</div>
-                      <div className="vr-item-pres">{it.presLabel} · {fmtMoney(it.precio)}</div>
+                      <div className="vr-item-pres">
+                        {it.presLabel} ·{" "}
+                        <PrecioEditable precio={it.precio} marca={marcaDe(it)} editable={editaPrecios && !precioBloqueado(it)}
+                          grupo={grupoDe(it)} onGuardar={(n, o) => guardarPrecio(it, n, o)} />
+                      </div>
                     </div>
                     <div className="vr-item-acciones">
                       <div className="qty-stepper">
@@ -365,7 +460,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
               {/* Formas de pago: se puede repartir entre varias */}
               <div className="vr-pagos">
                 {pagos.map((pg, i) => (
-                  <div key={i} className="vr-pago-fila">
+                  <div key={i} className={"vr-pago-fila" + (filaPago === i ? " activa" : "")}>
                     <div className="vr-metodos" role="radiogroup" aria-label={`Forma de pago ${i + 1}`}>
                       {METODOS.map(m => (
                         <button key={m} type="button" role="radio" aria-checked={pg.metodo === m} tabIndex={-1}
@@ -380,12 +475,25 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                       className="vr-pago-monto"
                       value={pg.monto}
                       onChange={e => setPagoField(i, "monto", e.target.value)}
+                      ref={el => (pagoRefs.current[i] = el)}
+                      onFocus={() => setFilaPago(i)}
+                      onBlur={() => setFilaPago(f => f === i ? -1 : f)}
                       onKeyDown={e => {
-                        // ← → cambian la forma de pago de este renglón
-                        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
-                        e.preventDefault()
-                        const k = METODOS.indexOf(pg.metodo) + (e.key === "ArrowRight" ? 1 : -1)
-                        setPagoField(i, "metodo", METODOS[(k + METODOS.length) % METODOS.length])
+                        // ← → forma de pago · ↑ ↓ otro renglón (↑ desde el primero
+                        // regresa al buscador) · + reparte el pago
+                        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+                          e.preventDefault()
+                          const k = METODOS.indexOf(pg.metodo) + (e.key === "ArrowRight" ? 1 : -1)
+                          setPagoField(i, "metodo", METODOS[(k + METODOS.length) % METODOS.length])
+                        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                          e.preventDefault()
+                          const j = i + (e.key === "ArrowDown" ? 1 : -1)
+                          if (j < 0) { setFilaPago(-1); searchRef.current?.focus() }
+                          else if (j < pagos.length) irAPago(j)
+                          else if (tieneTarjeta) folioRef.current?.focus()
+                        } else if (e.key === "+") {
+                          e.preventDefault(); addPago()
+                        }
                       }}
                       aria-label={`Monto en ${pg.metodo} (← → cambia la forma de pago)`}
                       placeholder={i === 0 && total > 0 ? total.toFixed(2) : "0.00"}
@@ -400,7 +508,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
 
                 <div className="vr-pagos-pie">
                   <button className="btn btn-default btn-sm" onClick={addPago} disabled={!cart.length}>
-                    <Icon name="plus" size={12} /> Repartir pago
+                    <Icon name="plus" size={12} /> Repartir pago <span className="kbd">+</span>
                   </button>
                   {!sinCapturar && cambio > 0 && <span className="vr-cambio-chip">Cambio {fmtMoney(cambio)}</span>}
                   {!sinCapturar && falta  > 0 && <span className="vr-falta-chip">Faltan {fmtMoney(falta)}</span>}
@@ -412,11 +520,20 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                 </div>
               </div>
 
+              {cart.length > 0 && (
+                <div className="cp-ayuda vr-ayuda">
+                  {filaPago < 0
+                    ? <><kbd>Enter</kbd> pasar al cobro</>
+                    : <><kbd>←</kbd><kbd>→</kbd> forma de pago · <kbd>↑</kbd><kbd>↓</kbd> renglón · <kbd>+</kbd> repartir · <kbd>Enter</kbd> cobrar · <kbd>Esc</kbd> volver</>}
+                </div>
+              )}
+
               {/* Folio de terminal — obligatorio si hay tarjeta, igual que en el cobro normal */}
               {tieneTarjeta && (
                 <div className="vr-terminal">
                   <label>Folio de la terminal</label>
-                  <input
+                  <input ref={folioRef}
+                    onKeyDown={e => { if (e.key === "ArrowUp") { e.preventDefault(); irAPago(pagos.length - 1) } }}
                     value={folioTerminal}
                     onChange={e => setFolioTerminal(e.target.value)}
                     placeholder="Requerido para cobrar con tarjeta"
