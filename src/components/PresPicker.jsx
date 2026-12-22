@@ -1,4 +1,5 @@
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
+import { useRejillaTeclado } from "../teclado"
 import Icon from "./Icon"
 import { fmtMoney } from "../utils"
 
@@ -33,6 +34,15 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
       if (nueva) onSelect(nueva)
     } catch { /* el aviso lo da Ventas */ } finally { setPzGuardando(false) }
   }
+  // Teclado: entra con la primera opción marcada, ↑ ↓ (o ← →) para moverse,
+  // Enter elige, Esc cierra.
+  const hojaRef = useRef(null)
+  useRejillaTeclado({ ref: hojaRef, selector: ".pres-op", activo: !piezaAbierta, alPrincipio: true })
+  useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); onClose() } }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  }, [onClose])
   const niveles = producto.stockNiveles?.[suc] ?? {}
   const baseStock = producto.stock?.[suc] ?? 0
   const paqDisp   = niveles.paq   ?? 0
@@ -46,7 +56,7 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
 
   return (
     <div className="pres-backdrop" onClick={onClose}>
-      <div className="pres-sheet" onClick={e => e.stopPropagation()}>
+      <div className="pres-sheet" ref={hojaRef} onClick={e => e.stopPropagation()}>
         <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 2, color: "var(--text)" }}>{producto.name}</div>
         <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 16 }}>
           {paqDisp > 0 && <span>Paq sueltos: <strong>{paqDisp}</strong> · </span>}
@@ -105,6 +115,7 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
               }}>
                 {/* Precio normal */}
                 <button
+                  aria-disabled={insuficiente || undefined}
                   onClick={() => !insuficiente && onSelect(p)}
                   style={{
                     display: "flex", justifyContent: "space-between", alignItems: "center",
@@ -113,7 +124,7 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
                     background: "transparent", border: 0, textAlign: "left",
                     color: "var(--text)",
                   }}
-                  className={insuficiente ? "" : "hover-row"}
+                  className={insuficiente ? "pres-op" : "pres-op hover-row"}
                 >
                   <div>
                     <div style={{ fontWeight: 600, fontSize: 14, color: "var(--text)" }}>{p.label}</div>
@@ -146,7 +157,7 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
                       background: "rgba(240,191,46,.13)", border: 0,
                       borderTop: "2px solid var(--gold-500)",
                     }}
-                    className="hover-row"
+                    className="pres-op hover-row"
                   >
                     <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
                       <span style={{
@@ -198,12 +209,13 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
               </div>
             </div>
           ) : (
-            <button className="btn btn-default" style={{ width: "100%", marginTop: 10 }} onClick={() => setPiezaAbierta(true)}>
+            <button className="btn btn-default pres-op" style={{ width: "100%", marginTop: 10 }} onClick={() => setPiezaAbierta(true)}>
               <Icon name="plus" size={13} /> Vender por pieza
             </button>
           )
         )}
         <button className="btn btn-default" style={{ width: "100%", marginTop: 12 }} onClick={onClose}>Cancelar</button>
+        <div className="pres-teclas"><kbd>↑</kbd><kbd>↓</kbd> elegir · <kbd>Enter</kbd> agregar · <kbd>Esc</kbd> cancelar</div>
       </div>
     </div>
   )

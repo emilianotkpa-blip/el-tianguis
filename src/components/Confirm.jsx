@@ -10,7 +10,7 @@ export default function Confirm({ open, title, message, onConfirm, onCancel, con
         </div>
         <div className="card-body" style={{ paddingTop: 0, display: "flex", justifyContent: "flex-end", gap: 8 }}>
           <button className="btn btn-default" onClick={onCancel}>Cancelar</button>
-          <button className={danger ? "btn btn-err" : "btn btn-wine"} onClick={onConfirm}>{confirmLabel}</button>
+          <button className={danger ? "btn btn-danger" : "btn btn-wine"} onClick={onConfirm}>{confirmLabel}</button>
         </div>
       </div>
     </div>

@@ -1,15 +1,16 @@
-import { useState, useEffect, useRef, useMemo } from "react"
+import { useState, useEffect, useRef, useMemo, useCallback } from "react"
 import { createPortal } from "react-dom"
 import Icon from "../components/Icon"
+import { useRejillaTeclado } from "../teclado"
 import PresPicker from "../components/PresPicker"
 import NotaImpresa from "../components/NotaImpresa"
-import Select from "../components/Select"
 import { getCatalogo, postNota, cobrarNota, getPromos } from "../api"
 import { fmtMoney, todayISO, precioMenudeo, horaLocal } from "../utils"
 import { evaluarPromos } from "../promos"
 import { coincide } from "../buscar"
 
 const METODOS = ["Efectivo", "Tarjeta", "Transferencia"]
+const ICONO_METODO = { Efectivo: "money", Tarjeta: "card", Transferencia: "transfer" }
 
 // Venta rápida: el mostrador cobra sin pasar por el flujo de tres pasos.
 // Escanea o toca, cobra e imprime el ticket en la misma pantalla.
@@ -97,7 +98,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     if ((p.stock?.[suc] ?? 0) <= 0) return addToast({ kind: "warn", msg: `Sin stock: ${p.name}` })
     const activas = (p.presentaciones || []).filter(x => x.activo !== false)
     if (activas.length > 1) setPres(p)
-    else agregar(p, activas[0] ?? null)
+    else { agregar(p, activas[0] ?? null); setSearch(""); searchRef.current?.focus() }
   }
 
   // Escáner: código de presentación primero, luego código de producto
@@ -117,12 +118,34 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     elegirProducto(exacto)
   }
 
-  const filtrados = useMemo(() => {
+  // Se ven todos (antes solo 24 y solo los que tenían stock). Para no pintar
+  // casi mil botones de golpe, salen de 60 en 60 conforme se baja.
+  const TANDA = 60
+  const [cuantos, setCuantos] = useState(TANDA)
+  useEffect(() => { setCuantos(TANDA) }, [search, suc])
+  const coincidentes = useMemo(() => {
     const q = search.trim().toLowerCase()
-    const base = productos.filter(p => (p.stock?.[suc] ?? 0) > 0)
-    if (!q) return base.slice(0, 24)
-    return base.filter(p => coincide(q, p.name, p.sku)).slice(0, 24)
+    const conStock = (p) => (p.stock?.[suc] ?? 0) > 0
+    const base = q ? productos.filter(p => coincide(q, p.name, p.sku)) : productos
+    // Los que hay en existencia primero; los agotados al final, apagados.
+    return [...base.filter(conStock), ...base.filter(p => !conStock(p))]
   }, [productos, search, suc])
+  const filtrados = coincidentes.slice(0, cuantos)
+  const gridRef = useRef(null)
+  const finRef  = useRef(null)
+  useEffect(() => {
+    const el = finRef.current
+    if (!el) return
+    const io = new IntersectionObserver(([e]) => { if (e.isIntersecting) setCuantos(n => n + TANDA) }, { root: gridRef.current, rootMargin: "300px" })
+    io.observe(el)
+    return () => io.disconnect()
+  }, [filtrados.length, coincidentes.length])
+  // Flechas por los productos; al llegar al final de lo pintado, se pinta más.
+  const masProductos = useCallback((d) => {
+    if (d < 0 || cuantos >= coincidentes.length) return false
+    setCuantos(n => n + TANDA); return false
+  }, [cuantos, coincidentes.length])
+  useRejillaTeclado({ ref: gridRef, selector: ".vr-tile", searchRef, activo: !presProducto && !cobrada, onPasarPagina: masProductos })
 
   // ── Cobro ────────────────────────────────────────────
   const cobrar = async () => {
@@ -278,23 +301,27 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
               <span className="vr-search-scan"><Icon name="barcode" size={15} /></span>
             </div>
 
-            <div className="vr-grid">
+            <div className="vr-grid" ref={gridRef}>
               {cargando
                 ? <div className="muted" style={{ padding: 20 }}>Cargando productos…</div>
                 : filtrados.map(p => {
                   const pres = (p.presentaciones || []).filter(x => x.activo !== false)
                   const desde = pres.find(x => x.precio > 0)?.precio ?? p.precio
+                  const agotado = (p.stock?.[suc] ?? 0) <= 0
                   return (
-                    <button key={p.sku} className="vr-tile" onClick={() => elegirProducto(p)}>
+                    <button key={p.sku} className={"vr-tile" + (agotado ? " agotado" : "")} onClick={() => elegirProducto(p)}>
                       <span className="vr-tile-sku">{p.sku}</span>
                       <span className="vr-tile-name">{p.name}</span>
                       <span className="vr-tile-precio">
                         {pres.length > 1 ? "Desde " : ""}{fmtMoney(desde)}
                       </span>
+                      {agotado && <span className="vr-tile-agotado">Sin stock</span>}
                     </button>
                   )
                 })
               }
+              {!cargando && cuantos < coincidentes.length && <div ref={finRef} className="vr-mas">Cargando más…</div>}
+              {!cargando && !coincidentes.length && <div className="muted" style={{ padding: 20 }}>No hay productos con «{search.trim()}».</div>}
             </div>
           </div>
 
@@ -339,19 +366,28 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
               <div className="vr-pagos">
                 {pagos.map((pg, i) => (
                   <div key={i} className="vr-pago-fila">
-                    <Select
-                      value={pg.metodo}
-                      onChange={e => setPagoField(i, "metodo", e.target.value)}
-                      className="select-filtro"
-                      style={{ flex: 1 }}
-                      ariaLabel={`Forma de pago ${i + 1}`}
-                      options={METODOS.map(m => ({ value: m, label: m }))}
-                    />
+                    <div className="vr-metodos" role="radiogroup" aria-label={`Forma de pago ${i + 1}`}>
+                      {METODOS.map(m => (
+                        <button key={m} type="button" role="radio" aria-checked={pg.metodo === m} tabIndex={-1}
+                          className={"vr-metodo" + (pg.metodo === m ? " sel" : "")} title={m}
+                          onClick={() => setPagoField(i, "metodo", m)}>
+                          <Icon name={ICONO_METODO[m]} size={18} /><span>{m === "Transferencia" ? "Transf." : m}</span>
+                        </button>
+                      ))}
+                    </div>
                     <input
                       type="number" step="0.01" min="0"
                       className="vr-pago-monto"
                       value={pg.monto}
                       onChange={e => setPagoField(i, "monto", e.target.value)}
+                      onKeyDown={e => {
+                        // ← → cambian la forma de pago de este renglón
+                        if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
+                        e.preventDefault()
+                        const k = METODOS.indexOf(pg.metodo) + (e.key === "ArrowRight" ? 1 : -1)
+                        setPagoField(i, "metodo", METODOS[(k + METODOS.length) % METODOS.length])
+                      }}
+                      aria-label={`Monto en ${pg.metodo} (← → cambia la forma de pago)`}
                       placeholder={i === 0 && total > 0 ? total.toFixed(2) : "0.00"}
                     />
                     {pagos.length > 1 && (
@@ -408,8 +444,8 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
           producto={presProducto}
           suc={suc}
           cart={cart}
-          onSelect={(pres) => { agregar(presProducto, pres); setPres(null); searchRef.current?.focus() }}
-          onClose={() => setPres(null)}
+          onSelect={(pres) => { agregar(presProducto, pres); setPres(null); setSearch(""); searchRef.current?.focus() }}
+          onClose={() => { setPres(null); searchRef.current?.focus() }}
         />
       )}
     </div>

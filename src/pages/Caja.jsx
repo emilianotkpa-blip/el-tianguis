@@ -4,7 +4,6 @@ import Icon from "../components/Icon"
 import { TableSkeleton } from "../components/Skeleton"
 import VentaRapida from "./VentaRapida"
 import ElegirSucursal from "../components/ElegirSucursal"
-import Select from "../components/Select"
 import Stepper from "../components/Stepper"
 import NotaImpresa from "../components/NotaImpresa"
 import GastosCaja from "../components/GastosCaja"
@@ -25,6 +24,15 @@ const RANGOS = [
 ]
 
 const METODOS = ["Efectivo", "Tarjeta", "Transferencia", "Crédito 8d", "Crédito 15d"]
+// Cómo se ve cada forma de pago en el cobro. Las tres de todos los días van
+// grandes; el crédito queda al final, más chico, porque casi no se usa.
+const METODO_UI = {
+  "Efectivo":      { icono: "money",    corto: "Efectivo" },
+  "Tarjeta":       { icono: "card",     corto: "Tarjeta" },
+  "Transferencia": { icono: "transfer", corto: "Transferencia" },
+  "Crédito 8d":    { icono: "credit",   corto: "Crédito 8 días", chico: true },
+  "Crédito 15d":   { icono: "credit",   corto: "Crédito 15 días", chico: true },
+}
 
 function RelativeTime({ fecha }) {
   // Un guion y no nada: en la tarjeta del teléfono, una etiqueta "Hora" sin
@@ -44,6 +52,10 @@ function RelativeTime({ fecha }) {
 // ── Wizard de cobro (overlay pantalla completa) ─────────
 function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCancelar, addToast, user, catalogo = [] }) {
   const [step, setStep] = useState(0)
+  // El folio se escaneó en el buscador de la cola, que queda detrás de esta
+  // pantalla con el cursor adentro: sin soltarlo, el Enter de "Continuar"
+  // se lo quedaba ese campo y el cobro no avanzaba con teclado.
+  useEffect(() => { document.activeElement?.blur?.() }, [])
   const [pagos, setPagos] = useState(() => {
     try {
       const ps = JSON.parse(nota.Pagos_JSON || "[]")
@@ -75,14 +87,50 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
   const puedeAvanzarPago = pendiente === 0 && (!tieneTarjeta || folioTerminal.trim().length > 0)
 
   const setPagoField = (i, f, v) => setPagos(p => p.map((x, idx) => idx === i ? { ...x, [f]: v } : x))
-  const addPago      = () => setPagos(p => [...p, { metodo: "Efectivo", monto: "" }])
-  const removePago   = (i) => setPagos(p => p.filter((_, idx) => idx !== i))
+  // La fila nueva ya trae lo que falta por cobrar y otro método: casi siempre
+  // es "una parte en efectivo y el resto con tarjeta".
+  const addPago      = () => {
+    setPagos(p => {
+      const usados = p.map(x => x.metodo)
+      const metodo = METODOS.find(m => !usados.includes(m)) ?? "Efectivo"
+      return [...p, { metodo, monto: pendiente > 0 ? String(Math.round(pendiente * 100) / 100) : "" }]
+    })
+    const n = pagos.length
+    setFila(n)
+    setTimeout(() => { const el = montoRefs.current[n]; el?.focus(); el?.select() }, 30)
+  }
+  const removePago   = (i) => { setPagos(p => p.filter((_, idx) => idx !== i)); setFila(f => Math.max(0, Math.min(f, pagos.length - 2))) }
+  // Fila de pago activa: las flechas ← → cambian SU método.
+  const [fila, setFila] = useState(0)
+  const montoRefs = useRef([])
+  const folioRef  = useRef(null)
+  const moverMetodo = (i, paso) => setPagos(p => p.map((x, idx) => {
+    if (idx !== i) return x
+    const k = METODOS.indexOf(x.metodo)
+    return { ...x, metodo: METODOS[(k + paso + METODOS.length) % METODOS.length] }
+  }))
 
   // Cuando el servidor dice que no alcanza, no se falla: se muestra qué falta
   // y se decide aquí. El inventario puede estar desfasado del anaquel, y
   // plantar la venta con el cliente enfrente es peor que el faltante.
   const [faltantes, setFaltantes] = useState(null)
   const montoRef = useRef(null)
+  // Aviso de inventario: ← → entre los dos botones, Enter el marcado, Esc cierra.
+  const faltaBtns = useRef([])
+  useEffect(() => {
+    if (!faltantes) return
+    const t = setTimeout(() => faltaBtns.current[1]?.focus(), 60)
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); setFaltantes(null); return }
+      if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) {
+        e.preventDefault()
+        const k = faltaBtns.current.indexOf(document.activeElement)
+        faltaBtns.current[k === 1 ? 0 : 1]?.focus()
+      }
+    }
+    document.addEventListener("keydown", onKey)
+    return () => { clearTimeout(t); document.removeEventListener("keydown", onKey) }
+  }, [faltantes])
 
   const imprimirNota = () => {
     document.body.classList.add("print-nota")
@@ -122,12 +170,37 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
   const avanzar = () => {
     if (saving || faltantes) return
     if (step === 0) return setStep(1)
-    if (step === 1) { if (puedeAvanzarPago) setStep(2); return }
+    if (step === 1) {
+      if (puedeAvanzarPago) setStep(2)
+      else if (tieneTarjeta && pendiente === 0 && !folioTerminal.trim()) folioRef.current?.focus()
+      return
+    }
     if (step === 2) return ejecutarCobro()
     if (step === 3 && cobradaLocal) return notaImpresa ? onExito() : imprimirNota()
   }
   useEffect(() => {
     const onKey = (e) => {
+      if (faltantes) return
+      // Esc regresa un paso (en el primero, vuelve a la cola; la nota no se toca).
+      if (e.key === "Escape" && !document.querySelector(".select-menu")) {
+        if (step === 3) return
+        e.preventDefault()
+        return step === 0 ? onCancelar() : setStep(step - 1)
+      }
+      // Forma de pago: ← → cambian el método, ↑ ↓ pasan de una fila a otra,
+      // + agrega otra forma de pago. En el folio de la terminal las flechas
+      // se quedan para el texto.
+      if (step === 1 && e.target !== folioRef.current) {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+          e.preventDefault(); moverMetodo(fila, e.key === "ArrowRight" ? 1 : -1); return
+        }
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          e.preventDefault()
+          const n = Math.max(0, Math.min(pagos.length - 1, fila + (e.key === "ArrowDown" ? 1 : -1)))
+          setFila(n); const el = montoRefs.current[n]; el?.focus(); el?.select(); return
+        }
+        if (e.key === "+" && !e.repeat) { e.preventDefault(); addPago(); return }
+      }
       if (e.key !== "Enter" || e.repeat) return
       const t = e.target, tag = t?.tagName
       if (tag === "BUTTON" || tag === "SELECT" || tag === "TEXTAREA") return
@@ -144,6 +217,11 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
   // select() sola no pone el cursor (Edge/Chrome no enfocan con select): hay
   // que enfocar primero. Se repite un poco después por si la animación del
   // paso o el botón con que se llegó se quedan con el foco.
+  useEffect(() => {
+    if (step !== 1) return
+    const el = montoRefs.current[fila]
+    if (el && document.activeElement !== el && document.activeElement?.tagName !== "INPUT") { el.focus({ preventScroll: true }); el.select() }
+  }, [fila, pagos.length, step])
   useEffect(() => {
     if (step !== 1) return
     const listo = () => { const el = montoRef.current; if (!el || document.activeElement === el) return; el.focus({ preventScroll: true }); el.select() }
@@ -240,27 +318,40 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
                 <div className="card-body">
                   <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                     {pagos.map((p, i) => (
-                      <div key={i} style={{ display: "flex", gap: 8, alignItems: "center" }}>
-                        <Select
-                          value={p.metodo}
-                          onChange={e => setPagoField(i, "metodo", e.target.value)}
-                          style={{ flex: 1 }}
-                          ariaLabel="Forma de pago"
-                          options={METODOS.map(m => ({ value: m, label: m }))}
-                        />
-                        <input type="number" step="0.01" value={p.monto} ref={i === 0 ? montoRef : undefined}
-                          onChange={e => setPagoField(i, "monto", e.target.value)}
-                          style={{ width: 130, textAlign: "right" }} />
-                        {pagos.length > 1 && (
-                          <button className="btn btn-ghost btn-sm" onClick={() => removePago(i)} style={{ color: "var(--err)" }}>
-                            <Icon name="x" size={11} />
-                          </button>
-                        )}
+                      <div key={i} className={"cp-fila" + (fila === i ? " cp-activa" : "")} onMouseDown={() => setFila(i)}>
+                        <div className="cp-metodos" role="radiogroup" aria-label={`Forma de pago ${i + 1}`}>
+                          {METODOS.map(m => {
+                            const ui = METODO_UI[m]
+                            const sel = p.metodo === m
+                            return (
+                              <button key={m} type="button" role="radio" aria-checked={sel} tabIndex={-1}
+                                className={"cp-metodo" + (sel ? " sel" : "") + (ui.chico ? " chico" : "")}
+                                onClick={() => { setPagoField(i, "metodo", m); setFila(i); montoRefs.current[i]?.focus() }}>
+                                <Icon name={ui.icono} size={ui.chico ? 16 : 24} />
+                                <span>{ui.corto}</span>
+                              </button>
+                            )
+                          })}
+                        </div>
+                        <div className="cp-monto">
+                          <span className="cp-signo">$</span>
+                          <input type="number" step="0.01" inputMode="decimal" value={p.monto}
+                            ref={el => { montoRefs.current[i] = el; if (i === 0) montoRef.current = el }}
+                            onFocus={() => setFila(i)}
+                            onChange={e => setPagoField(i, "monto", e.target.value)}
+                            aria-label={`Monto en ${p.metodo}`} />
+                          {pagos.length > 1 && (
+                            <button className="btn btn-ghost btn-sm" onClick={() => removePago(i)} style={{ color: "var(--err)" }} aria-label="Quitar esta forma de pago">
+                              <Icon name="x" size={11} />
+                            </button>
+                          )}
+                        </div>
                       </div>
                     ))}
                     <button className="btn btn-default btn-sm" onClick={addPago}>
-                      <Icon name="plus" size={12} /> Agregar forma de pago
+                      <Icon name="plus" size={12} /> Agregar forma de pago <span className="kbd">+</span>
                     </button>
+                    <div className="cp-ayuda"><Icon name="keyboard" size={13} /> <kbd>←</kbd><kbd>→</kbd> forma de pago · <kbd>↑</kbd><kbd>↓</kbd> cambiar renglón · <kbd>Enter</kbd> seguir · <kbd>Esc</kbd> regresar</div>
                   </div>
 
                   {/* Folio de terminal — obligatorio si hay tarjeta */}
@@ -269,7 +360,7 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
                       <div style={{ fontSize: 13, fontWeight: 600, color: "var(--warn)", marginBottom: 8 }}>
                         Pago con tarjeta — folio de terminal obligatorio
                       </div>
-                      <input
+                      <input ref={folioRef}
                         placeholder="Ingresa el folio de la terminal"
                         value={folioTerminal}
                         onChange={e => setFolioTerminal(e.target.value)}
@@ -409,10 +500,10 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
             </p>
 
             <div className="falta-acciones">
-              <button className="btn btn-default" onClick={() => setFaltantes(null)}>
+              <button className="btn btn-default" ref={el => (faltaBtns.current[0] = el)} onClick={() => setFaltantes(null)}>
                 Revisar la nota
               </button>
-              <button className="btn btn-wine" disabled={saving} onClick={() => ejecutarCobro(true)}>
+              <button className="btn btn-wine" ref={el => (faltaBtns.current[1] = el)} disabled={saving} onClick={() => ejecutarCobro(true)}>
                 <Icon name="check" size={13} /> {saving ? "Cobrando…" : "Cobrar y dejar constancia"}
               </button>
             </div>

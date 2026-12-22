@@ -4,6 +4,7 @@ import Icon from "./Icon"
 import TicketCaja, { imprimirTicketCaja, filasBilletes } from "./TicketCaja"
 import { Amanecer } from "./AperturaCaja"
 import ElegirPersona from "./ElegirPersona"
+import Pregunta from "./Pregunta"
 import { fmtMoney } from "../utils"
 import { sucursalPorId } from "../data"
 import { nivelDe, NIVEL_ROL } from "../../shared/roles"
@@ -91,6 +92,8 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
   const [recibe, setRecibe] = useState("")
   const [pass, setPass] = useState("")
   const [err, setErr] = useState("")
+  const [preguntaCancelar, setPreguntaCancelar] = useState(false)
+  const [cancelando, setCancelando] = useState(false)
   const [enviando, setEnviando] = useState(false)
   const [fin, setFin] = useState(null)
   const [ticket, setTicket] = useState(null)
@@ -194,9 +197,10 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
   }
 
   const cancelar = async () => {
-    if (!window.confirm("¿Cancelar este corte? Lo contado se pierde y la caja sigue abierta.")) return
-    try { await vaciar(); await cancelarCorte({ sucursal }); onTerminado?.() }
-    catch (e) { setErr(e.message) }
+    setCancelando(true)
+    try { await vaciar(); await cancelarCorte({ sucursal }); setPreguntaCancelar(false); onTerminado?.() }
+    catch (e) { setErr(e.message); setPreguntaCancelar(false) }
+    finally { setCancelando(false) }
   }
 
   // ── Terminado: animación de traspaso o de cierre ─────
@@ -352,9 +356,15 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
         </div>
       )}
 
+      <Pregunta open={preguntaCancelar} peligro icono="alert" ocupado={cancelando}
+        titulo="¿Cancelar este corte?"
+        mensaje="Lo que ya se contó se borra y la caja sigue abierta con el mismo turno."
+        si="Sí, cancelar corte" no="No, seguir contando"
+        onSi={cancelar} onNo={() => !cancelando && setPreguntaCancelar(false)} />
+
       {c && (
         <footer className="ct-pie">
-          {esGerencia && <button type="button" className="btn btn-ghost btn-sm" onClick={cancelar}>Cancelar corte</button>}
+          {esGerencia && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setPreguntaCancelar(true)}>Cancelar corte</button>}
           <span className="ct-pie-espacio" />
           {c.tipo === "corte" && (
             <button type="button" className="btn btn-default" onClick={imprimirPreliminar} title="Imprimir lo contado antes de entregar">

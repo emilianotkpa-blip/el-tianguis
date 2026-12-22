@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from "react"
 import { createPortal } from "react-dom"
 import Icon from "../components/Icon"
+import { useRejillaTeclado, enfocarPrimero } from "../teclado"
 import Stepper from "../components/Stepper"
 import Modal from "../components/Modal"
 import PresPicker, { AbrirCajaModal, CartItemPreciosModal } from "../components/PresPicker"
@@ -238,6 +239,20 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   const visibles = filtered.slice((paginaActual - 1) * POR_PAGINA, paginaActual * POR_PAGINA)
   // Cambiar de página y quedarse a media altura desorienta: se vuelve arriba.
   useEffect(() => { gridRef.current?.scrollTo({ top: 0 }) }, [paginaActual])
+
+  // Flechas por los productos; al llegar al borde de la página se pasa a la
+  // siguiente (o a la anterior) sin soltar el teclado.
+  const pasarPagina = useCallback((d) => {
+    const n = paginaActual + d
+    if (n < 1 || n > totalPaginas) return false
+    setPagina(n)
+    enfocarPrimero(gridRef, d > 0 ? ".product-tile" : ".product-tile:last-of-type", 120)
+    return true
+  }, [paginaActual, totalPaginas])
+  useRejillaTeclado({
+    ref: gridRef, selector: ".product-tile", searchRef, onPasarPagina: pasarPagina,
+    activo: step === 0 && !presModal && !cajaModal && !preciosModal && libreAbierto == null && !verPaquetes,
+  })
 
   const handleSearchEnter = () => {
     if (!search.trim()) return
@@ -860,7 +875,6 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                   <div style={{ fontWeight: 600, fontSize: 14, marginBottom: 2 }}>{it.name}</div>
                   <div style={{ fontSize: 11, color: "var(--text-muted)", marginBottom: 8 }}>
                     {it.presLabel}
-                    {!it.facturable && <span style={{ marginLeft: 6, color: "var(--warn)" }}>Sin factura</span>}
                   </div>
                   <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                     <div style={{ display: "flex", alignItems: "center", gap: 4 }}>
@@ -1089,7 +1103,6 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                       }
                     </div>
                     {pres.length > 1 && <div className="stock-low" style={{ color: "var(--text-muted)", fontSize: 10 }}>Toca para elegir presentación</div>}
-                    {!p.facturable && <div className="stock-low" style={{ color: "var(--text-muted)" }}>Sin factura</div>}
                     {low && <div className="stock-low">⚠ Stock bajo</div>}
                     {out && ((p.stock?.[suc] ?? 0) > 0
                       ? <div className="stock-out" title="Hay existencia, pero está apartada en notas sin cobrar">● Apartado en otras notas</div>
