@@ -451,7 +451,7 @@ async function verificarPersona(nombre, contrasena) {
     (u.Nombre ?? "").trim() === String(nombre).trim() && u.Activo !== false && u.Activo !== 0)
   if (!fila) return { ok: false, motivo: "credenciales" }
   if (!conSupabase()) {
-    return fila.Contrasena === contrasena ? { ok: true, fila } : { ok: false, motivo: "credenciales" }
+    return fila.Contrasena === contrasena ? { ok: true, fila, sesion: { token: SESSION_TOKEN } } : { ok: false, motivo: "credenciales" }
   }
   const correo = (fila.Gmail ?? "").trim().toLowerCase()
   if (!correo) return { ok: false, motivo: "credenciales" }
@@ -460,7 +460,9 @@ async function verificarPersona(nombre, contrasena) {
       method: "POST",
       body: JSON.stringify({ email: correo, password: contrasena }),
     })
-    return r.ok ? { ok: true, fila } : { ok: false, motivo: "credenciales" }
+    if (!r.ok) return { ok: false, motivo: "credenciales" }
+    const d = await r.json().catch(() => ({}))
+    return { ok: true, fila, sesion: { token: d.access_token, refresh_token: d.refresh_token } }
   } catch {
     return { ok: false, motivo: "red" }
   }
@@ -2569,16 +2571,39 @@ const finDelDia = (fecha) => new Date(new Date(inicioDelDia(fecha)).getTime() + 
 // Lo que debería haber en el cajón ahora: fondo + efectivo cobrado − gastos
 async function resumenTurno(sucursal, turno, hasta = null) {
   const desde = turno?.AbrioHora ?? inicioDelDia(fechaNegocio())
-  const [cobrado, gastos] = await Promise.all([efectivoCobrado(sucursal, desde, hasta), gastosEntre(sucursal, desde, hasta)])
+  const corte = turno?.Estado === "en_corte" ? corteDe(turno) : null
+  const hastaCobro = hasta ?? corte?.desde ?? null
+  const [cobrado, gastos] = await Promise.all([efectivoCobrado(sucursal, desde, hastaCobro), gastosDeTurno(sucursal, turno, desde, hasta)])
   const vivos = gastos.filter(g => !g.Anulado)
   const totalGastos = dinero(vivos.reduce((s, g) => s + (Number(g.Monto) || 0), 0))
   const fondo = dinero(turno?.FondoInicial)
-  return {
+  const r = {
     desde, fondoInicial: fondo,
     efectivoCobrado: cobrado.total, notasEfectivo: cobrado.notas,
     totalGastos, gastos: gastos.map(gastoPublico),
     efectivoEsperado: dinero(fondo + cobrado.total - totalGastos),
   }
+  if (corte) {
+    r.entroDespues = (await efectivoCobrado(sucursal, corte.desde)).total
+    r.dejado = dejadoDe(corte)
+    r.contado = dinero(r.dejado + (Number(corte.retirado) || 0))
+    r.diferencia = dinero(r.contado - r.efectivoEsperado)
+  }
+  return r
+}
+
+// Los gastos van con el turno en que se registraron (un gasto anotado durante
+// el corte es del turno que se está entregando). Los que no tienen turno
+// (antes de abrir) se toman por hora.
+async function gastosDeTurno(sucursal, turno, desde, hasta = null) {
+  const id = await tablaCaja("gastos")
+  const filas = await nocoGet(id, `&where=(Sucursal,eq,${sucursal})`)
+  const d = desde ? new Date(desde).getTime() : 0
+  const h = hasta ? new Date(hasta).getTime() : Infinity
+  const enVentana = (g) => { const t = new Date(g.Hora).getTime(); return t >= d && t < h }
+  return filas
+    .filter(g => turno && g.TurnoId ? Number(g.TurnoId) === Number(turno.Id) : enVentana(g))
+    .sort((a, b) => String(a.Hora).localeCompare(String(b.Hora)))
 }
 
 // Estado de la caja de una sucursal: turno en curso, resumen y lo que dejó
@@ -2591,7 +2616,7 @@ app.get("/api/efectivo/turno", exigeNivel("cajero"), async (req, res) => {
     const [turno, anterior] = await Promise.all([turnoActual(sucursal), ultimoCerrado(sucursal)])
     const resumen = await resumenTurno(sucursal, turno)
     const veEsperado = !req.usuario || nivelDe(req.usuario.rol) >= NIVEL_ROL.gerente
-    if (!veEsperado) { delete resumen.efectivoCobrado; delete resumen.efectivoEsperado; delete resumen.notasEfectivo }
+    if (!veEsperado) { delete resumen.efectivoCobrado; delete resumen.efectivoEsperado; delete resumen.notasEfectivo; delete resumen.diferencia }
     const hoy = fechaNegocio()
     res.json({
       sucursal, hoy,
@@ -2716,6 +2741,176 @@ app.post("/api/efectivo/cerrar-pendiente", exigeNivel("cajero"), async (req, res
       Notas: `No se cerró el ${actual.Fecha}. Lo cerró ${v.fila.Nombre} al abrir el día siguiente, sin contar el efectivo.`,
     })
     res.json({ ok: true, cerrado: actual.Fecha, por: v.fila.Nombre })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── Corte de turno y cierre del día ────────────────────
+// El corte vive en el turno (columna Corte, JSON) desde que alguien pulsa
+// "Hacer corte": se guarda en el servidor con cada cambio, así que sobrevive
+// a recargas y a cambiar de pantalla. Solo se termina con la contraseña de
+// quien recibe (corte) o de quien cierra (cierre del día).
+//
+// Lo que se cobra después de empezar a contar ya no está en lo contado: es
+// del turno siguiente ("entró después de contar"). Los gastos se quedan con
+// el turno en que se anotaron.
+const corteDe = (t) => jsonDe(t?.Corte, null)
+const vacioOMonto = (v) => (v === "" || v === null || v === undefined) ? "" : Math.max(0, dinero(v))
+const dejadoDe = (c) => dinero(sumaBilletes(c?.billetes) + (Number(c?.monedasCaja) || 0) + (Number(c?.monedasCajon) || 0))
+
+function mezclarCorte(prev, body) {
+  const c = { ...(prev ?? {}) }
+  if (body.tipo !== undefined) c.tipo = body.tipo === "cierre" ? "cierre" : "corte"
+  if (body.quien !== undefined) c.quien = String(body.quien ?? "").trim().slice(0, 80)
+  for (const k of ["retirado", "monedasCaja", "monedasCajon"]) if (body[k] !== undefined) c[k] = vacioOMonto(body[k])
+  if (body.billetes !== undefined) {
+    c.billetes = Object.fromEntries(BILLETES.map(d => {
+      const v = body.billetes?.[d] ?? body.billetes?.[String(d)]
+      return [String(d), v === "" || v == null ? "" : Math.max(0, parseInt(v, 10) || 0)]
+    }))
+  }
+  if (body.notas !== undefined) c.notas = String(body.notas ?? "").slice(0, 300)
+  c.actualizado = new Date().toISOString()
+  return c
+}
+
+function faltaEnCorte(c) {
+  if (!c?.quien) return "Elige quién hace el corte"
+  if (c.retirado === "" || c.retirado == null) return "Escribe cuánto en billetes te llevas (0 si nada)"
+  if (c.monedasCaja === "" || c.monedasCaja == null) return "Escribe las monedas en caja (0 si no hay)"
+  if (c.monedasCajon === "" || c.monedasCajon == null) return "Escribe las monedas en cajón (0 si no hay)"
+  const sinContar = BILLETES.filter(d => c.billetes?.[d] === "" || c.billetes?.[d] == null)
+  if (sinContar.length) return `Cuenta los billetes que se quedan: falta ${sinContar.map(d => "$" + d).join(", ")} (0 si no hay)`
+  return null
+}
+
+const veEsperadoReq = (req) => !req.usuario || nivelDe(req.usuario.rol) >= NIVEL_ROL.gerente
+
+async function estadoCorte(req, sucursal, turno) {
+  const resumen = await resumenTurno(sucursal, turno)
+  const ve = veEsperadoReq(req)
+  if (!ve) { delete resumen.efectivoCobrado; delete resumen.efectivoEsperado; delete resumen.notasEfectivo; delete resumen.diferencia }
+  return { sucursal, turno: turnoPublico(turno), corte: corteDe(turno), resumen, veEsperado: ve }
+}
+
+app.get("/api/efectivo/corte", exigeNivel("cajero"), async (req, res) => {
+  const sucursal = sucursalDe(req)
+  if (!sucursal) return res.status(400).json({ error: "Falta la sucursal" })
+  try {
+    const turno = await turnoActual(sucursal)
+    if (!turno || turno.Estado !== "en_corte") return res.json({ sucursal, turno: turnoPublico(turno), corte: null })
+    res.json(await estadoCorte(req, sucursal, turno))
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.post("/api/efectivo/corte/iniciar", exigeNivel("cajero"), exigeSucursal(), async (req, res) => {
+  const sucursal = sucursalDe(req)
+  if (!sucursal) return res.status(400).json({ error: "Elige la sucursal" })
+  try {
+    const id = await tablaCaja("turnos")
+    const turno = await turnoActual(sucursal)
+    if (!turno) return res.status(400).json({ error: "La caja no está abierta" })
+    if (turno.Estado === "en_corte") return res.json(await estadoCorte(req, sucursal, turno))
+    const quien = quienEsCaja(req)
+    const corte = mezclarCorte({
+      desde: new Date().toISOString(), iniciadoPor: quien.nombre, iniciadoEmail: quien.email,
+      retirado: "", monedasCaja: "", monedasCajon: "", billetes: Object.fromEntries(BILLETES.map(d => [String(d), ""])),
+    }, { tipo: req.body?.tipo ?? "corte", quien: quien.nombre })
+    await nocoPatch(id, { Id: turno.Id, Estado: "en_corte", Corte: JSON.stringify(corte) })
+    const [t] = await nocoGet(id, `&where=(Id,eq,${turno.Id})`)
+    res.json(await estadoCorte(req, sucursal, t))
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// Guardado automático mientras se cuenta
+app.patch("/api/efectivo/corte", exigeNivel("cajero"), async (req, res) => {
+  const sucursal = sucursalDe(req)
+  if (!sucursal) return res.status(400).json({ error: "Falta la sucursal" })
+  try {
+    const id = await tablaCaja("turnos")
+    const turno = await turnoActual(sucursal)
+    if (!turno || turno.Estado !== "en_corte") return res.status(409).json({ error: "No hay un corte en curso" })
+    const corte = mezclarCorte(corteDe(turno), req.body ?? {})
+    await nocoPatch(id, { Id: turno.Id, Corte: JSON.stringify(corte) })
+    res.json(await estadoCorte(req, sucursal, { ...turno, Corte: JSON.stringify(corte) }))
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// Cancelar un corte empezado: solo gerencia o dirección (si no, el corte se
+// queda hasta que alguien lo reciba)
+app.post("/api/efectivo/corte/cancelar", exigeNivel("gerente"), async (req, res) => {
+  const sucursal = sucursalDe(req)
+  if (!sucursal) return res.status(400).json({ error: "Falta la sucursal" })
+  try {
+    const id = await tablaCaja("turnos")
+    const turno = await turnoActual(sucursal)
+    if (!turno || turno.Estado !== "en_corte") return res.json({ ok: true })
+    await nocoPatch(id, { Id: turno.Id, Estado: "abierto", Corte: "" })
+    res.json({ ok: true })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// Terminar: corte (con la contraseña de quien recibe; se abre su turno y la
+// sesión pasa a esa persona) o cierre del día (con la de quien cierra).
+app.post("/api/efectivo/corte/finalizar", exigeNivel("cajero"), async (req, res) => {
+  const sucursal = sucursalDe(req)
+  if (!sucursal) return res.status(400).json({ error: "Falta la sucursal" })
+  try {
+    const id = await tablaCaja("turnos")
+    const turno = await turnoActual(sucursal)
+    if (!turno || turno.Estado !== "en_corte") return res.status(409).json({ error: "No hay un corte en curso" })
+    const corte = corteDe(turno)
+    const falta = faltaEnCorte(corte)
+    if (falta) return res.status(400).json({ error: falta })
+    const esCierre = corte.tipo === "cierre"
+
+    const firmante = esCierre ? corte.quien : String(req.body?.recibe ?? "").trim()
+    if (!firmante) return res.status(400).json({ error: "Elige quién recibe la caja" })
+    const v = await verificarPersona(firmante, req.body?.contrasena)
+    if (!v.ok) return rechazoDeVerificacion(res, v)
+    if (!esCierre && nivelDe(v.fila.Rol) < NIVEL_ROL.cajero) return res.status(403).json({ error: `${v.fila.Nombre} no tiene acceso a caja` })
+
+    const ahora = new Date().toISOString()
+    const r = await resumenTurno(sucursal, turno)
+    const entro = r.entroDespues ?? 0
+    const dejado = r.dejado
+    const retirado = dinero(corte.retirado)
+    const final = { ...corte, terminado: ahora, firmo: v.fila.Nombre }
+    await nocoPatch(id, {
+      Id: turno.Id, Estado: "cerrado", TipoCierre: esCierre ? "cierre" : "corte",
+      CerroPor: corte.quien, CerroEmail: quienEsCaja(req).email, RecibioPor: esCierre ? "" : v.fila.Nombre, CerroHora: ahora,
+      Retirado: retirado, MonedasCaja: dinero(corte.monedasCaja), MonedasCajon: dinero(corte.monedasCajon),
+      BilletesDejados: JSON.stringify(limpiarBilletes(corte.billetes)),
+      // En el cierre lo que entró después también se queda en el cajón para mañana
+      TotalDejado: esCierre ? dinero(dejado + entro) : dejado,
+      TotalGastos: r.totalGastos, EfectivoCobrado: r.efectivoCobrado, EfectivoEsperado: r.efectivoEsperado,
+      Diferencia: r.diferencia, EntroDespues: entro, Corte: JSON.stringify(final),
+    })
+
+    let nuevo = null
+    if (!esCierre) {
+      // El turno de quien recibe empieza cuando se empezó a contar: lo que se
+      // cobró desde entonces ya es suyo
+      const fila = await nocoPost(id, {
+        Sucursal: sucursal, Fecha: fechaNegocio(), Estado: "abierto",
+        AbrioPor: v.fila.Nombre, AbrioEmail: (v.fila.Gmail ?? "").toLowerCase(), AbrioHora: corte.desde,
+        FondoInicial: dejado,
+        FondoDetalle: JSON.stringify({ billetes: limpiarBilletes(corte.billetes), monedas: dinero((Number(corte.monedasCaja) || 0) + (Number(corte.monedasCajon) || 0)), deTurno: turno.Id, recibioDe: corte.quien }),
+        Notas: `Recibió de ${corte.quien} en corte`,
+      })
+      ;[nuevo] = await nocoGet(id, `&where=(Id,eq,${fila.Id})`)
+    }
+    const [cerrado] = await nocoGet(id, `&where=(Id,eq,${turno.Id})`)
+    const salida = turnoPublico(cerrado)
+    // El esperado y la diferencia solo van al ticket del cierre del día
+    if (!esCierre && !veEsperadoReq(req)) { delete salida.efectivoEsperado; delete salida.diferencia; delete salida.efectivoCobrado }
+    const correo = (v.fila.Gmail ?? "").trim().toLowerCase()
+    res.json({
+      ok: true, tipo: esCierre ? "cierre" : "corte",
+      cerrado: salida, corte: final, gastos: r.gastos.filter(g => !g.anulado),
+      nuevo: turnoPublico(nuevo),
+      // El relevo: la caja queda con la sesión de quien la recibió
+      relevo: esCierre ? null : { sesion: v.sesion, user: usuarioPublico(v.fila, correo) },
+    })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 

@@ -424,7 +424,7 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
 // "centro" se lee mal en una lista donde se mezclan las tres.
 const nombreSucursal = (s) => SUCURSALES.find(x => x.id === String(s ?? "").toLowerCase())?.name ?? (s || "—")
 
-export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, user, estadoCaja, onAbrirCaja }) {
+export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, user, estadoCaja, onAbrirCaja, onIniciarCorte, onVerCorte }) {
   // Dirección en "todas las sucursales": revisa la caja, pero no cobra
   const sinSucursal = !sucursalActiva
   const porQueNo    = sinSucursal ? "Elige una sucursal para cobrar" : undefined
@@ -788,6 +788,22 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
             <button className="btn btn-default" disabled={sinSucursal} title={porQueNo} onClick={() => setGastosAbierto(true)}>
               <Icon name="money" size={14} /> Gastos
             </button>
+            {/* Corte de turno y cierre del día: el panel se abre a un lado */}
+            {estadoCaja?.turno?.estado === "abierto" && (
+              <>
+                <button className="btn btn-default" onClick={() => onIniciarCorte?.("corte")} title="Contar y entregar la caja a otra persona">
+                  <Icon name="refresh" size={14} /> Hacer corte
+                </button>
+                <button className="btn btn-default" onClick={() => onIniciarCorte?.("cierre")} title="Contar y cerrar la caja del día">
+                  <Icon name="lock" size={14} /> Cerrar día
+                </button>
+              </>
+            )}
+            {estadoCaja?.turno?.estado === "en_corte" && (
+              <button className="btn btn-wine" onClick={onVerCorte}>
+                <Icon name="refresh" size={14} /> Corte en curso
+              </button>
+            )}
             <div className="range-toggle">
               <button className={vista === "cola"      ? "active" : ""} onClick={() => { setVista("cola"); setSelected(null) }}>Cola</button>
               <button className={vista === "historial" ? "active" : ""} onClick={() => setVista("historial")}>Historial</button>

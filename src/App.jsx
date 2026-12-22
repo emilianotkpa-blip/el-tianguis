@@ -22,8 +22,10 @@ import PerfilPage from "./pages/Perfil"
 import { ComparadorProvider, ComparadorFlotante } from "./components/Comparador"
 import CajaPage from "./pages/Caja"
 import BásculaPage from "./pages/Balanza"
-import { getStats, getAlertas, getCatalogo, getClientes, getPrinters, printFolio, getTurnoCaja } from "./api"
+import { getStats, getAlertas, getCatalogo, getClientes, getPrinters, printFolio, getTurnoCaja, iniciarCorte } from "./api"
 import AperturaCaja from "./components/AperturaCaja"
+import CortePanel from "./components/CortePanel"
+import { guardarRefresh } from "./huella"
 import logoUrl from "./assets/logo.jpeg"
 import LogoAnimado from "./components/LogoAnimado"
 import { HOJAS, hojaGuardada, aplicarHoja, descargarAccesoCaja } from "./impresion"
@@ -273,7 +275,7 @@ const PAGE_INFO = {
   perfil:            { title: "Mi perfil",        parent: "Mi cuenta" },
 }
 
-function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setTheme, onCambiarSucursal, onCambiarSucursalDirecto, preloadedData }) {
+function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setTheme, onCambiarSucursal, onCambiarSucursalDirecto, preloadedData, onRelevo }) {
   const [page, setPage]         = useState(() => sessionStorage.getItem("elt_page") || "ventas")
   const [sharedCart, setSharedCart] = useState([])
   const [verComoAbierto, setVerComoAbierto] = useState(false)
@@ -297,7 +299,23 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
       if (mostrar && !e.abierta && !e.cerradaHoy && !omitida) setAperturaVisible(true)
     } catch { /* sin red o tablas aún no creadas: no se estorba la venta */ }
   }, [conCaja, sucCaja])
-  useEffect(() => { setAperturaVisible(false); revisarCaja() }, [revisarCaja])
+  useEffect(() => { setAperturaVisible(false); setCorteVivo(false); revisarCaja() }, [revisarCaja])
+
+  // Corte o cierre en curso: el panel se queda montado (aunque se cambie de
+  // pantalla) hasta que se termina; minimizado queda una pastilla.
+  const [corteVivo, setCorteVivo] = useState(false)
+  const [corteMin, setCorteMin] = useState(() => sessionStorage.getItem("elt_corte_min") === "1")
+  const minimizarCorte = (v) => { setCorteMin(v); sessionStorage.setItem("elt_corte_min", v ? "1" : "0") }
+  const enCorte = conCaja && estadoCaja?.turno?.estado === "en_corte"
+  useEffect(() => { if (enCorte) setCorteVivo(true) }, [enCorte])
+  const iniciarCorteCaja = async (tipo) => {
+    try {
+      await iniciarCorte({ sucursal: sucCaja, tipo, por: user.name })
+      minimizarCorte(false)
+      await revisarCaja(false)
+    } catch (e) { addToast({ kind: "err", msg: e.message }) }
+  }
+  const corteTerminado = () => { setCorteVivo(false); revisarCaja(false) }
   const aperturaDespues = () => {
     if (estadoCaja?.hoy) sessionStorage.setItem(`elt_apertura_${sucCaja}_${estadoCaja.hoy}`, "1")
     setAperturaVisible(false)
@@ -440,7 +458,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
       case "clientes":           return <ClientesPage addToast={addToast} />
       case "inventarios":        return <InventariosPage addToast={addToast} sucursalActiva={sucursalParaOperar(user.sucursal)} user={user} />
       // En "todas" la caja se puede revisar, pero no cobrar: sin sucursal llega null
-      case "caja":               return <CajaPage addToast={addToast} sucursalActiva={esTodas(user.sucursal) ? null : user.sucursal} onElegirSucursal={onCambiarSucursalDirecto} user={user} estadoCaja={conCaja ? estadoCaja : null} onAbrirCaja={() => setAperturaVisible(true)} />
+      case "caja":               return <CajaPage addToast={addToast} sucursalActiva={esTodas(user.sucursal) ? null : user.sucursal} onElegirSucursal={onCambiarSucursalDirecto} user={user} estadoCaja={conCaja ? estadoCaja : null} onAbrirCaja={() => setAperturaVisible(true)} onIniciarCorte={iniciarCorteCaja} onVerCorte={() => minimizarCorte(false)} />
       case "balanza":            return <BásculaPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} sharedCartCount={sharedCart.length} onAddToVentas={(item) => { addToSharedCart(item); navTo("ventas") }} />
       case "utilidades":         return puedeVer(user, "directivo")
                                    ? <UtilidadesPage />
@@ -454,7 +472,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
 
   return (
     <ComparadorProvider>
-    <div className={"app" + (menuAbierto ? " menu-abierto" : "")}>
+    <div className={"app" + (menuAbierto ? " menu-abierto" : "") + (corteVivo && conCaja && !corteMin ? " con-corte" : "")}>
       <aside className="app-sidebar">
         <div className="sidebar-brand">
           <img src={logoUrl} alt="El Tianguis" className="sidebar-logo-img" />
@@ -687,6 +705,16 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
           user={user} sucursal={sucCaja} addToast={addToast}
           onListo={() => { setAperturaVisible(false); revisarCaja(false) }}
           onDespues={aperturaDespues}
+        />
+      )}
+
+      {corteVivo && conCaja && (
+        <CortePanel
+          key={sucCaja}
+          user={user} sucursal={sucCaja} addToast={addToast}
+          minimizado={corteMin} onMinimizar={minimizarCorte}
+          onTerminado={corteTerminado}
+          onRelevo={(r) => { setCorteVivo(false); onRelevo?.(r); revisarCaja(false) }}
         />
       )}
 
@@ -1081,6 +1109,21 @@ export default function App() {
   // abierta, para no mandar a nadie de vuelta al selector a media jornada.
   const userEfectivo = verComo ? { ...user, ...verComo, role: verComo.rol } : user
 
+  // Relevo de caja: quien recibió el corte ya puso su contraseña y el servidor
+  // devolvió su sesión; la caja sigue en la misma sucursal, ahora a su nombre.
+  const handleRelevo = useCallback((relevo) => {
+    if (!relevo?.sesion?.token || !relevo.user) return
+    sessionStorage.setItem("elt_token", relevo.sesion.token)
+    if (relevo.sesion.refresh_token) guardarRefresh(relevo.sesion.refresh_token, relevo.user.email)
+    else sessionStorage.removeItem("elt_refresh")
+    setVerComo(null)
+    setUser(prev => {
+      const u = { ...relevo.user, sucursal: prev?.sucursal, sucursalElegida: true }
+      sessionStorage.setItem("elt_user", JSON.stringify(u))
+      return u
+    })
+  }, [])
+
   const handleLogout = () => {
     // La huella se queda (es de este teléfono), pero no se pide al salir:
     // el login la ofrece con un botón en vez de saltar solo
@@ -1113,6 +1156,7 @@ export default function App() {
           onCambiarSucursal={() => setShowSucPicker(true)}
           onCambiarSucursalDirecto={handleSucursalSelect}
           preloadedData={preloadedData}
+          onRelevo={handleRelevo}
         />
       )}
     </>

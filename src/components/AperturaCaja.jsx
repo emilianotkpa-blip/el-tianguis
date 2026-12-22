@@ -316,8 +316,10 @@ function CerrarPendiente({ sucursal, turno, onCerrado }) {
   )
 }
 
-// Escena 1: el sol sale detrás de las lomas y el cielo pasa de noche a mañana
-function Amanecer() {
+// Escena 1: el sol sale detrás de las lomas y el cielo pasa de noche a mañana.
+// Con atardecer, al revés: es la escena del cierre del día.
+export function Amanecer({ atardecer = false }) {
+  const ida = (a, b) => atardecer ? { initial: b, animate: a } : { initial: a, animate: b }
   const estrellas = [[40, 28], [92, 16], [140, 34], [210, 20], [262, 38], [290, 14], [70, 52], [238, 58]]
   return (
     <svg viewBox="0 0 320 170" className="ap-svg" aria-hidden="true">
@@ -333,13 +335,13 @@ function Amanecer() {
       </defs>
       <g clipPath="url(#ap-marco)">
         <rect width="320" height="170" fill="url(#ap-noche)" />
-        <motion.rect width="320" height="170" fill="url(#ap-dia)" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 1.6, ease: EASE_IN_OUT }} />
+        <motion.rect width="320" height="170" fill="url(#ap-dia)" {...ida({ opacity: 0 }, { opacity: 1 })} transition={{ duration: atardecer ? 2 : 1.6, delay: atardecer ? 0.5 : 0, ease: EASE_IN_OUT }} />
         {estrellas.map(([x, y], i) => (
-          <motion.circle key={i} cx={x} cy={y} r={1.4} fill="#fff" initial={{ opacity: 0.9 }} animate={{ opacity: 0 }} transition={{ duration: 0.9, delay: 0.1 + i * 0.05 }} />
+          <motion.circle key={i} cx={x} cy={y} r={1.4} fill="#fff" {...ida({ opacity: 0.9 }, { opacity: 0 })} transition={{ duration: 0.9, delay: (atardecer ? 1.6 : 0.1) + i * 0.05 }} />
         ))}
-        <motion.g initial={{ y: 70 }} animate={{ y: 0 }} transition={{ duration: 1.7, ease: EASE_OUT }}>
+        <motion.g {...ida({ y: 70 }, { y: 0 })} transition={{ duration: atardecer ? 2 : 1.7, delay: atardecer ? 0.3 : 0, ease: atardecer ? EASE_IN_OUT : EASE_OUT }}>
           <circle cx="160" cy="96" r="58" fill="url(#ap-brillo)" />
-          <motion.g style={{ originX: "160px", originY: "96px" }} initial={{ opacity: 0, rotate: -20 }} animate={{ opacity: 1, rotate: 0 }} transition={{ delay: 0.9, duration: 1.1, ease: EASE_OUT }}>
+          <motion.g style={{ originX: "160px", originY: "96px" }} {...ida({ opacity: 0, rotate: -20 }, { opacity: 1, rotate: 0 })} transition={{ delay: atardecer ? 0 : 0.9, duration: atardecer ? 0.7 : 1.1, ease: EASE_OUT }}>
             {Array.from({ length: 12 }).map((_, i) => {
               const a = (i * Math.PI * 2) / 12
               return <line key={i} x1={160 + Math.cos(a) * 36} y1={96 + Math.sin(a) * 36} x2={160 + Math.cos(a) * 48} y2={96 + Math.sin(a) * 48} stroke="#ffc94d" strokeWidth="3" strokeLinecap="round" />
