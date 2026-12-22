@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from "framer-motion"
 import Icon from "./Icon"
 import NotaImpresa from "./NotaImpresa"
 import { TableSkeleton } from "./Skeleton"
+import CalendarioVentas from "./CalendarioVentas"
 import { getHistorialCaja, getReporteDias } from "../api"
 import { fmtMoney, fmtFecha, todayISO } from "../utils"
 import { SUCURSALES } from "../data"
@@ -42,6 +43,8 @@ export default function HistorialVentas({ user, sucursalActiva, addToast, getIte
   const hoy = todayISO()
 
   const [modo, setModo] = useState("notas")            // notas | dias
+  const [formato, setFormato] = useState("tabla")      // tabla | calendario (gerencia)
+  const enCalendario = gerencia && modo === "notas" && formato === "calendario"
   const [periodo, setPeriodo] = useState("hoy")
   const [desde, setDesde] = useState(hoy)
   const [hasta, setHasta] = useState(hoy)
@@ -70,7 +73,7 @@ export default function HistorialVentas({ user, sucursalActiva, addToast, getIte
     } catch (e) { addToast?.({ kind: "err", msg: e.message }) }
     finally { setCargando(false) }
   }, [modo, desde, hasta, suc, estado, gerencia, hoy, addToast])
-  useEffect(() => { cargar() }, [cargar])
+  useEffect(() => { if (!enCalendario) cargar() }, [cargar, enCalendario])
 
   const visibles = useMemo(() => {
     const q = buscar.trim().toLowerCase()
@@ -136,12 +139,18 @@ export default function HistorialVentas({ user, sucursalActiva, addToast, getIte
             <button className={modo === "dias" ? "active" : ""} onClick={() => setModo("dias")}><Icon name="calendar" size={13} /> Resumen por día</button>
           </div>
         )}
+        {gerencia && modo === "notas" && (
+          <div className="range-toggle">
+            <button className={formato === "tabla" ? "active" : ""} onClick={() => setFormato("tabla")}><Icon name="menu" size={13} /> Tabla</button>
+            <button className={formato === "calendario" ? "active" : ""} onClick={() => { setFormato("calendario"); setSel(null) }}><Icon name="calendar" size={13} /> Calendario</button>
+          </div>
+        )}
         {gerencia ? (
           <>
-            <div className="range-toggle">
+            {!enCalendario && <div className="range-toggle">
               {PERIODOS.map(p => <button key={p.id} className={periodo === p.id ? "active" : ""} onClick={() => elegirPeriodo(p.id)}>{p.label}</button>)}
-            </div>
-            {periodo === "otro" && (
+            </div>}
+            {periodo === "otro" && !enCalendario && (
               <div className="hv-fechas">
                 <input type="date" value={desde} max={hoy} onChange={e => setDesde(e.target.value)} aria-label="Desde" />
                 <span className="muted">a</span>
@@ -161,13 +170,13 @@ export default function HistorialVentas({ user, sucursalActiva, addToast, getIte
         ) : (
           <span className="hv-solo-hoy"><Icon name="calendar" size={13} /> Cobrado hoy</span>
         )}
-        {modo === "notas" && (
+        {modo === "notas" && !enCalendario && (
           <div className="search-input hv-buscar">
             <Icon name="search" size={14} className="icon" />
             <input placeholder="Folio, cliente o vendedor…" value={buscar} onChange={e => setBuscar(e.target.value)} />
           </div>
         )}
-        <button className="btn btn-default btn-sm" onClick={cargar}><Icon name="refresh" size={13} /> Actualizar</button>
+        {!enCalendario && <button className="btn btn-default btn-sm" onClick={cargar}><Icon name="refresh" size={13} /> Actualizar</button>}
       </div>
 
       {/* ── Resumen por día (dirección) ── */}
@@ -176,7 +185,7 @@ export default function HistorialVentas({ user, sucursalActiva, addToast, getIte
       ) : (
         <>
           {/* Totales del periodo */}
-          {!cargando && cobradas.length > 0 && (
+          {!enCalendario && !cargando && cobradas.length > 0 && (
             <motion.div className="hv-totales" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.3, ease: EASE_OUT }}>
               <div className="hv-total-grande">
                 <span>{cobradas.length} nota{cobradas.length !== 1 ? "s" : ""} cobrada{cobradas.length !== 1 ? "s" : ""}</span>
@@ -189,6 +198,7 @@ export default function HistorialVentas({ user, sucursalActiva, addToast, getIte
           )}
 
           <div className="hv-cuerpo" style={{ gridTemplateColumns: sel ? "1fr 380px" : "1fr" }}>
+            {enCalendario ? <CalendarioVentas sucursal={suc} estado={estado} sel={sel} onSel={setSel} addToast={addToast} /> :
             <div className="card">
               <div className="card-body flush">
                 {cargando ? <TableSkeleton rows={6} cols={6} />
@@ -230,7 +240,7 @@ export default function HistorialVentas({ user, sucursalActiva, addToast, getIte
                         </tbody>
                       </table>}
               </div>
-            </div>
+            </div>}
 
             <AnimatePresence>
               {sel && detalle && (

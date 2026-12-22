@@ -1,5 +1,5 @@
 export const fmtMoney = (n) =>
-  "$" + Number(n).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+  (Number(n) < 0 ? "-$" : "$") + Math.abs(Number(n)).toLocaleString("es-MX", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
 export const fmtMoneyShort = (n) => {
   if (Math.abs(n) >= 1e6) return "$" + (n / 1e6).toFixed(2) + "M"
