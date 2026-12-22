@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from "framer-motion"
 import Icon from "./Icon"
 import TicketCaja, { imprimirTicketCaja, filasBilletes } from "./TicketCaja"
 import { Amanecer } from "./AperturaCaja"
+import ElegirPersona from "./ElegirPersona"
 import { fmtMoney } from "../utils"
 import { sucursalPorId } from "../data"
 import { nivelDe, NIVEL_ROL } from "../../shared/roles"
@@ -23,7 +24,7 @@ const str = (v) => (v === "" || v == null ? "" : String(v))
 const num = (v) => { const n = parseFloat(String(v ?? "").replace(/[^0-9.]/g, "")); return Number.isFinite(n) ? n : 0 }
 const iniciales = (n) => String(n || "?").split(" ").filter(Boolean).map(p => p[0]).slice(0, 2).join("").toUpperCase()
 
-const aLocal = (corte) => ({
+export const aLocal = (corte) => ({
   tipo: corte?.tipo === "cierre" ? "cierre" : "corte",
   quien: corte?.quien ?? "",
   retirado: str(corte?.retirado), monedasCaja: str(corte?.monedasCaja), monedasCajon: str(corte?.monedasCajon),
@@ -39,7 +40,7 @@ const aServidor = (c) => ({
 const sumaLocal = (c) => BILLETES.reduce((s, d) => s + d * (parseInt(c.billetes[d], 10) || 0), 0)
 
 // Ticket de 58 mm del corte o del cierre
-function armarTicket({ sucursal, c, gastos, entro, recibe, esperado, diferencia, preliminar, momento }) {
+export function armarTicket({ sucursal, c, gastos, entro, recibe, esperado, diferencia, preliminar, momento }) {
   const billetes = Object.fromEntries(BILLETES.map(d => [d, parseInt(c.billetes[d], 10) || 0]))
   const monCaja = num(c.monedasCaja), monCajon = num(c.monedasCajon)
   const dejado = sumaLocal(c) + monCaja + monCajon
@@ -252,14 +253,11 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
             ))}
           </div>
 
-          <label className="ct-campo">
+          <div className="ct-campo">
             <span>¿Quién hace el {c.tipo === "cierre" ? "cierre" : "corte"}?</span>
-            <select className="input" value={c.quien} onChange={e => cambiar("quien", e.target.value)}>
-              <option value="">Elige…</option>
-              {equipo.map(u => <option key={u.nombre} value={u.nombre}>{u.nombre}</option>)}
-              {c.quien && !equipo.some(u => u.nombre === c.quien) && <option value={c.quien}>{c.quien}</option>}
-            </select>
-          </label>
+            <ElegirPersona value={c.quien} onChange={v => cambiar("quien", v)} personas={equipo} primeroDe={sucursal}
+              ariaLabel={`Quién hace el ${c.tipo === "cierre" ? "cierre" : "corte"}`} />
+          </div>
 
           <Dinero etiqueta="Billetes que te llevas (corte)" valor={c.retirado} onCambio={v => cambiar("retirado", v)} grande />
 
@@ -335,13 +333,8 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
                 {c.tipo === "corte" ? (
                   <>
                     <div className="ct-sec-titulo"><span>¿Quién recibe la caja?</span></div>
-                    <div className="ct-quien">
-                      {equipo.filter(u => u.nombre !== c.quien).map(u => (
-                        <button key={u.nombre} type="button" className={"ap-quien-btn" + (recibe === u.nombre ? " sel" : "")} onClick={() => setRecibe(u.nombre)}>
-                          <span className="ap-quien-av">{iniciales(u.nombre)}</span>{u.nombre}
-                        </button>
-                      ))}
-                    </div>
+                    <ElegirPersona value={recibe} onChange={v => { setRecibe(v); setErr(""); setTimeout(() => firmaRef.current?.querySelector("input[type=password]")?.focus(), 60) }} personas={equipo.filter(u => u.nombre !== c.quien)}
+                      primeroDe={sucursal} placeholder="Busca a quien recibe" ariaLabel="Quién recibe la caja" abrirAlMontar />
                     <input className="input" type="password" placeholder={recibe ? `Contraseña de ${recibe.split(" ")[0]}` : "Contraseña de quien recibe"}
                       value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === "Enter" && terminar()} aria-label="Contraseña de quien recibe" />
                   </>

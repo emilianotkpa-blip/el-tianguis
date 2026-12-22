@@ -182,3 +182,4 @@ export const iniciarCorte    = (b) => apiFetch("/api/efectivo/corte/iniciar", js
 export const guardarCorte    = (b) => apiFetch("/api/efectivo/corte", patch(b))
 export const cancelarCorte   = (b) => apiFetch("/api/efectivo/corte/cancelar", json(b))
 export const finalizarCorte  = (b) => apiFetch("/api/efectivo/corte/finalizar", json(b))
+export const getBitacoraCaja = (sucursal, fecha) => apiFetch(`/api/efectivo/bitacora?sucursal=${encodeURIComponent(sucursal ?? "todas")}${fecha ? `&fecha=${fecha}` : ""}`)

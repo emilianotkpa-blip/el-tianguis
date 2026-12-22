@@ -2914,6 +2914,40 @@ app.post("/api/efectivo/corte/finalizar", exigeNivel("cajero"), async (req, res)
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+// ── Bitácora de caja ───────────────────────────────────
+// Quién abrió, quién hizo cortes, quién cerró. Caja ve el día de hoy de su
+// sucursal; gerencia y dirección, cualquier fecha y sucursal (o todas).
+app.get("/api/efectivo/bitacora", exigeNivel("cajero"), async (req, res) => {
+  const ve = veEsperadoReq(req)
+  const hoy = fechaNegocio()
+  const fecha = ve ? String(req.query.fecha || hoy).slice(0, 10) : hoy
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return res.status(400).json({ error: "Fecha inválida" })
+  const pedida = String(req.query.sucursal ?? "").toLowerCase()
+  const sucursal = ve && (!pedida || pedida === "todas") ? null : normalizaSucursal(pedida)
+  if (!sucursal && !ve) return res.status(400).json({ error: "Elige la sucursal" })
+  try {
+    const [tid, gid] = await Promise.all([tablaCaja("turnos"), tablaCaja("gastos")])
+    const filtroSuc = sucursal ? `~and(Sucursal,eq,${sucursal})` : ""
+    const [turnos, gastos] = await Promise.all([
+      nocoGet(tid, `&where=(Fecha,eq,${fecha})${filtroSuc}`),
+      nocoGet(gid, `&where=(Fecha,eq,${fecha})${filtroSuc}`),
+    ])
+    const lista = turnos
+      .sort((a, b) => String(a.AbrioHora).localeCompare(String(b.AbrioHora)))
+      .map(t => {
+        const p = turnoPublico(t)
+        if (!ve) { delete p.efectivoEsperado; delete p.diferencia; delete p.efectivoCobrado }
+        p.gastos = gastos.filter(g => Number(g.TurnoId) === Number(t.Id))
+          .sort((a, b) => String(a.Hora).localeCompare(String(b.Hora))).map(gastoPublico)
+        p.notas = t.Notas || ""
+        return p
+      })
+    // Gastos anotados sin caja abierta (antes de abrir)
+    const sueltos = gastos.filter(g => !g.TurnoId).map(gastoPublico)
+    res.json({ fecha, hoy, sucursal: sucursal ?? "todas", veEsperado: ve, turnos: lista, gastosSinTurno: sueltos })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
 // Imprimir folio ESC/POS
 app.post("/api/print/folio", async (req, res) => {
   const { folio, printerName: bodyPrinter } = req.body

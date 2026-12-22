@@ -8,6 +8,8 @@ import Select from "../components/Select"
 import Stepper from "../components/Stepper"
 import NotaImpresa from "../components/NotaImpresa"
 import GastosCaja from "../components/GastosCaja"
+import BitacoraCaja from "../components/BitacoraCaja"
+import { puedeVer } from "../../shared/roles"
 import { getCaja, getCajaPorFolio, editarNotaCaja, cobrarNota, cancelarNota, getCatalogo, getHistorialCaja } from "../api"
 import { fmtMoney, todayISO, horaLocal, precioMenudeo } from "../utils"
 import { soloProductos, soloDescuentos, sumaDescuentos } from "../promos"
@@ -442,6 +444,8 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
   const [previewNota, setPreviewNota]   = useState(null)
   const [ventaRapida, setVentaRapida] = useState(false)
   const [gastosAbierto, setGastosAbierto] = useState(false)
+  const [bitacoraAbierta, setBitacoraAbierta] = useState(false)
+  const esGerencia = puedeVer(user, "gerente")
 
   // Historial
   const [vista, setVista]         = useState("cola")
@@ -767,6 +771,7 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
         />
       )}
 
+      <BitacoraCaja open={bitacoraAbierta} onClose={() => setBitacoraAbierta(false)} sucursal={sucursalActiva} puedeTodo={esGerencia} addToast={addToast} />
       <GastosCaja open={gastosAbierto} onClose={() => setGastosAbierto(false)} sucursal={sucursalActiva} user={user} addToast={addToast} />
 
       <div className="page">
@@ -788,6 +793,12 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
             <button className="btn btn-default" disabled={sinSucursal} title={porQueNo} onClick={() => setGastosAbierto(true)}>
               <Icon name="money" size={14} /> Gastos
             </button>
+            {/* Quién abrió, cortes y cierres (gerencia: cualquier día y sucursal) */}
+            {puedeVer(user, "cajero") && (
+              <button className="btn btn-default" disabled={sinSucursal && !esGerencia} title={sinSucursal && !esGerencia ? porQueNo : "Bitácora de caja"} onClick={() => setBitacoraAbierta(true)}>
+                <Icon name="calendar" size={14} /> Bitácora
+              </button>
+            )}
             {/* Corte de turno y cierre del día: el panel se abre a un lado */}
             {estadoCaja?.turno?.estado === "abierto" && (
               <>
