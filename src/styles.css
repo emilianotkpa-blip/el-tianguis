@@ -5196,3 +5196,7 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .vr-pago-fila.activa { border-color: color-mix(in srgb, var(--wine-500) 55%, transparent); background: color-mix(in srgb, var(--wine-500) 5%, transparent); }
 .vr-ayuda { margin: -4px 0 10px; }
 .vr-item-pres .precio-editable { display: inline-flex; vertical-align: middle; }
+.ne-pres { min-width: 150px; }
+.ne-asignar { width: min(520px, 94vw); }
+.ne-asignar-codigo { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); font-size: 15px; font-weight: 700;
+  padding: 6px 12px; border-radius: 10px; background: color-mix(in srgb, var(--wine-500) 9%, transparent); color: var(--wine-700); margin-bottom: 10px; }

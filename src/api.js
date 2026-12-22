@@ -86,6 +86,7 @@ export const getNextCodigo      = ()       => apiFetch("/api/catalogo/next-codig
 export const patchProducto      = (id, b)  => apiFetch(`/api/catalogo/${id}`, patch(b))
 // Corrige el precio desde Ventas y deja la marca de "actualizado"
 export const actualizarPrecio   = (id, b)  => apiFetch(`/api/catalogo/${id}/precio`, patch(b))
+export const asignarCodigo     = (id, b)  => apiFetch(`/api/catalogo/${id}/codigo`, json(b))
 // Agrega la venta por pieza a un producto que no la tiene (desde Ventas)
 export const agregarPieza       = (id, b)  => apiFetch(`/api/catalogo/${id}/pieza`, json(b))
 // Productos vendidos sin código, pendientes de darse de alta

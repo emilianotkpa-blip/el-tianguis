@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import Icon from "./Icon"
 import ElegirPersona from "./ElegirPersona"
-import { getCatalogo } from "../api"
+import Select from "./Select"
+import { getCatalogo, asignarCodigo } from "../api"
 import { coincide } from "../buscar"
 import { useRejillaTeclado } from "../teclado"
 
@@ -39,7 +40,12 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
   const [obs, setObs] = useState("")
   const [lineas, setLineas] = useState([])
   const [codigo, setCodigo] = useState("")
-  const [eligiendo, setEligiendo] = useState(null)
+  const [eligiendo, setEligiendo] = useState(null)   // asignar código: producto ya elegido, falta la presentación
+  const [sinCodigo, setSinCodigo] = useState(null)   // código escaneado que el sistema no conoce
+  const [buscaDueño, setBuscaDueño] = useState("")
+  const [asignando, setAsignando] = useState(false)
+  const dueñoRef = useRef(null)
+  const dueñosRef = useRef(null)
   const [ultimo, setUltimo] = useState(null)
   const [aviso, setAviso] = useState("")
   const [guardando, setGuardando] = useState(false)
@@ -62,12 +68,16 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
 
   useRejillaTeclado({ ref: resultadosRef, selector: ".ne-resultado", searchRef: scanRef, activo: !eligiendo && resultados.length > 0 })
   useRejillaTeclado({ ref: tamanosRef, selector: ".ne-tamano", activo: !!eligiendo, alPrincipio: true })
+  const dueños = useMemo(() => buscaDueño.trim().length < 2 ? [] : prods.filter(p => coincide(buscaDueño, p.name, p.sku)).slice(0, 8), [buscaDueño, prods])
+  useRejillaTeclado({ ref: dueñosRef, selector: ".ne-resultado", searchRef: dueñoRef, activo: !!sinCodigo && !eligiendo && dueños.length > 0 })
+  useEffect(() => { if (sinCodigo && !eligiendo) setTimeout(() => dueñoRef.current?.focus(), 40) }, [sinCodigo, eligiendo])
+  const cancelarAsignar = () => { setSinCodigo(null); setEligiendo(null); setBuscaDueño(""); enfocarScan() }
   useEffect(() => {
-    if (!eligiendo) return
-    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); setEligiendo(null); enfocarScan() } }
+    if (!eligiendo && !sinCodigo) return
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); cancelarAsignar() } }
     document.addEventListener("keydown", onKey)
     return () => document.removeEventListener("keydown", onKey)
-  }, [eligiendo])
+  }, [eligiendo, sinCodigo])
 
   const agregar = (p, pr) => {
     const key = p.sku + "__" + pr.id
@@ -81,10 +91,38 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
     enfocarScan()
   }
 
-  const elegirProducto = (p) => {
-    const prs = presentaciones(p)
-    if (prs.length === 1) agregar(p, prs[0])
-    else { setEligiendo(p); setCodigo("") }
+  // Todo lo que sale de bodega va en caja: se agrega la presentación más
+  // grande y, si de verdad son piezas, se cambia en el renglón.
+  const elegirProducto = (p) => agregar(p, presentaciones(p)[0])
+
+  const cambiarPres = (l, presId) => {
+    const p = prods.find(x => x.sku === l.sku)
+    const pr = p && presentaciones(p).find(x => String(x.id) === String(presId))
+    if (!pr) return
+    const key = l.sku + "__" + pr.id
+    setLineas(ls => {
+      const otra = ls.find(x => x.key === key && x.key !== l.key)
+      const nueva = { ...l, key, presId: pr.id, presLabel: pr.label, factor: pr.factor, nivel: pr.nivel, disponibles: pr.disponibles, qty: l.qty + (otra?.qty ?? 0) }
+      return ls.filter(x => x.key !== key || x.key === l.key).map(x => x.key === l.key ? nueva : x)
+    })
+  }
+
+  // Código desconocido: se dice de qué producto (y de qué tamaño) es, se guarda
+  // y se agrega. La próxima vez el escáner ya lo encuentra.
+  const guardarCodigo = async (p, pr) => {
+    if (asignando) return
+    setAsignando(true)
+    try {
+      const sinPres = !(p.presentaciones ?? []).some(x => x.activo !== false)
+      await asignarCodigo(p._id, { codigo: sinCodigo, presId: sinPres ? null : pr.id })
+      setProds(ps => ps.map(x => x.sku !== p.sku ? x : sinPres
+        ? { ...x, codigoBarras: sinCodigo }
+        : { ...x, presentaciones: x.presentaciones.map(y => String(y.id) === String(pr.id) ? { ...y, codigoBarras: sinCodigo } : y) }))
+      addToast?.({ kind: "ok", msg: `Código ${sinCodigo} guardado en ${p.name} (${pr.label})` })
+      setSinCodigo(null); setBuscaDueño("")
+      agregar(p, pr)
+    } catch (e) { addToast?.({ kind: "err", msg: e.message }) }
+    finally { setAsignando(false) }
   }
 
   const leer = () => {
@@ -97,7 +135,12 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
     const p = prods.find(x => x.codigoBarras === q || x.sku === q.padStart(4, "0"))
     if (p) return elegirProducto(p)
     if (resultados.length === 1) return elegirProducto(resultados[0])
-    if (!resultados.length) { setAviso(`No se encontró «${q}»`); setCodigo("") }
+    if (!resultados.length) {
+      setCodigo("")
+      // Parece código de escáner: se ofrece asignarlo. Si era texto, solo se avisa.
+      if (/^[0-9A-Za-z-]{4,40}$/.test(q) && /\d/.test(q)) { setSinCodigo(q); setBuscaDueño("") }
+      else setAviso(`No se encontró «${q}»`)
+    }
   }
 
   const setQty = (key, q) => setLineas(ls => q <= 0 ? ls.filter(l => l.key !== key) : ls.map(l => l.key === key ? { ...l, qty: q } : l))
@@ -126,7 +169,7 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
       <div className="page-header">
         <div>
           <h1 className="page-title">Nuevo envío</h1>
-          <p className="page-subtitle">Escanea cada producto al subirlo al camión · cada lectura suma uno</p>
+          <p className="page-subtitle">Escanea cada producto al subirlo al camión · cada lectura suma una caja (si son piezas, cámbialo en el renglón)</p>
         </div>
         <div className="page-actions">
           <button className="btn btn-default btn-sm" onClick={onCerrar}><Icon name="chevronLeft" size={13} /> Volver</button>
@@ -170,8 +213,16 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
                       initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 30 }} transition={{ duration: 0.25, ease: EASE_OUT }}>
                       <div className="ne-linea-info">
                         <div className="ne-linea-nombre">{l.name}</div>
-                        <div className="muted" style={{ fontSize: 12 }}>{l.sku} · {l.presLabel}{l.factor > 1 ? ` (${l.factor})` : ""} · en bodega {l.disponibles}</div>
+                        <div className="muted" style={{ fontSize: 12 }}>{l.sku} · en bodega {l.disponibles} {l.presLabel.toLowerCase()}</div>
                       </div>
+                      {(() => {
+                        const p = prods.find(x => x.sku === l.sku)
+                        const ops = p ? presentaciones(p) : []
+                        return ops.length > 1
+                          ? <Select className="ne-pres" value={l.presId} ariaLabel="Presentación" onChange={e => { cambiarPres(l, e.target.value); enfocarScan() }}
+                              options={ops.map(o => ({ value: o.id, label: o.label + (o.factor > 1 ? ` · ${o.factor}` : "") }))} />
+                          : <span className="badge badge-neutral">{l.presLabel}</span>
+                      })()}
                       <div className="qty-stepper">
                         <button onClick={() => setQty(l.key, l.qty - 1)}>−</button>
                         <motion.input key={ultimo?.key === l.key ? ultimo.t : "q"} initial={{ scale: 1.25 }} animate={{ scale: 1 }} transition={{ duration: 0.3, ease: EASE_OUT }}
@@ -230,23 +281,46 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
         </div>
       </div>
 
-      {/* ── ¿De qué tamaño? ── */}
+      {/* ── Código que el sistema no conoce: ¿de qué producto es? ── */}
       <AnimatePresence>
-        {eligiendo && (
-          <motion.div className="pm-overlay" onMouseDown={e => e.target === e.currentTarget && (setEligiendo(null), enfocarScan())}
+        {sinCodigo && (
+          <motion.div className="pm-overlay" onMouseDown={e => e.target === e.currentTarget && cancelarAsignar()}
             initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
-            <motion.div className="pm-modal" ref={tamanosRef} initial={{ y: 12, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ duration: 0.22, ease: EASE_OUT }}>
-              <h3 className="pm-modal-title">¿Qué se sube?</h3>
-              <p className="pm-modal-desc">{eligiendo.name}</p>
-              <div className="pm-tamanos">
-                {presentaciones(eligiendo).map(pr => (
-                  <button key={pr.id} className="pm-tamano ne-tamano" onClick={() => agregar(eligiendo, pr)}>
-                    <span className="pm-tamano-label">{pr.label}{pr.factor > 1 && <small> · {pr.factor}</small>}</span>
-                    <span className={pr.disponibles === 0 ? "pm-agotado" : "pm-hay"}>{pr.disponibles === 0 ? "Sistema: 0" : `Quedan ${pr.disponibles}`}</span>
-                  </button>
-                ))}
-              </div>
-              <div className="pres-teclas"><kbd>↑</kbd><kbd>↓</kbd> elegir · <kbd>Enter</kbd> agregar · <kbd>Esc</kbd> cancelar</div>
+            <motion.div className="pm-modal ne-asignar" initial={{ y: 12, opacity: 0 }} animate={{ y: 0, opacity: 1 }} transition={{ duration: 0.22, ease: EASE_OUT }}>
+              <div className="ne-asignar-codigo"><Icon name="barcode" size={18} /> {sinCodigo}</div>
+              {!eligiendo ? (
+                <>
+                  <h3 className="pm-modal-title">Este código no está dado de alta</h3>
+                  <p className="pm-modal-desc">Busca el producto: el código se le queda guardado y la próxima vez el escáner lo encuentra solo.</p>
+                  <div className="search-input hv-buscar" style={{ maxWidth: "none" }}>
+                    <Icon name="search" size={14} className="icon" />
+                    <input ref={dueñoRef} value={buscaDueño} onChange={e => setBuscaDueño(e.target.value)} placeholder="Ej. caja 7x7 liso negro"
+                      onKeyDown={e => { if (e.key === "Enter" && dueños.length) { e.preventDefault(); setEligiendo(dueños[0]) } }} />
+                  </div>
+                  <div className="ne-resultados" ref={dueñosRef} style={{ marginTop: 8 }}>
+                    {dueños.map(p => (
+                      <button key={p.sku} className="ne-resultado" onClick={() => setEligiendo(p)}>
+                        <span className="ne-sku">{p.sku}</span><span>{p.name}</span><span className="muted">B: {p.stock?.bodega ?? 0}</span>
+                      </button>
+                    ))}
+                  </div>
+                  {buscaDueño.trim().length >= 2 && !dueños.length && <div className="muted" style={{ fontSize: 13, marginTop: 8 }}>No hay productos con ese nombre. Si es nuevo, dalo de alta en Productos o pídeselo a Tianguis IA.</div>}
+                </>
+              ) : (
+                <div ref={tamanosRef}>
+                  <h3 className="pm-modal-title">¿El código es de qué tamaño?</h3>
+                  <p className="pm-modal-desc">{eligiendo.name}</p>
+                  <div className="pm-tamanos">
+                    {presentaciones(eligiendo).map(pr => (
+                      <button key={pr.id} className="pm-tamano ne-tamano" disabled={asignando} onClick={() => guardarCodigo(eligiendo, pr)}>
+                        <span className="pm-tamano-label">{pr.label}{pr.factor > 1 && <small> · {pr.factor}</small>}</span>
+                        <span className="muted">{pr.codigo ? `ya tiene ${pr.codigo}` : "sin código"}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+              <div className="pres-teclas"><kbd>↑</kbd><kbd>↓</kbd> elegir · <kbd>Enter</kbd> aceptar · <kbd>Esc</kbd> cancelar</div>
             </motion.div>
           </motion.div>
         )}

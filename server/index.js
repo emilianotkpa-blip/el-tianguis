@@ -1189,6 +1189,41 @@ app.patch("/api/catalogo/:id/precio", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+// Asignar un código de barras al vuelo: se escaneó algo que el sistema no
+// conoce (en bodega, en caja) y quien lo tiene en la mano dice qué producto es.
+// Va a la presentación (la caja, el paquete) o, sin presentación, al producto.
+// No se deja repetir: un código en dos productos haría que el escáner elija
+// al azar.
+app.post("/api/catalogo/:id/codigo", exigeNivel("cajero"), async (req, res) => {
+  const id = parseInt(req.params.id, 10)
+  const codigo = String(req.body?.codigo ?? "").trim()
+  const presId = req.body?.presId && req.body.presId !== "pieza" ? String(req.body.presId) : null
+  if (!id || !codigo) return res.status(400).json({ error: "Falta el producto o el código" })
+  if (!/^[0-9A-Za-z-]{3,40}$/.test(codigo)) return res.status(400).json({ error: "Ese código no parece de un escáner" })
+  try {
+    const todos = await nocoGet(T.productos)
+    for (const p of todos) {
+      if (p.Id === id && !presId) continue
+      if (String(p.CodigoBarras ?? "").trim() === codigo && p.Id !== id) return res.status(409).json({ error: `Ese código ya es de «${p.Descripcion}»` })
+      const otra = presDe(p).find(x => String(x.codigoBarras ?? "").trim() === codigo && !(p.Id === id && String(x.id) === presId))
+      if (otra) return res.status(409).json({ error: `Ese código ya es de «${p.Descripcion}» (${otra.label})` })
+    }
+    const p = todos.find(x => x.Id === id)
+    if (!p) return res.status(404).json({ error: "Producto no encontrado" })
+    if (presId) {
+      const pres = presDe(p)
+      const i = pres.findIndex(x => String(x.id) === presId)
+      if (i < 0) return res.status(404).json({ error: "Esa presentación ya no existe" })
+      pres[i] = { ...pres[i], codigoBarras: codigo }
+      await nocoPatch(T.productos, { Id: id, Presentaciones: JSON.stringify(pres) })
+    } else {
+      await nocoPatch(T.productos, { Id: id, CodigoBarras: codigo })
+    }
+    console.log(`Código ${codigo} → ${p.Descripcion}${presId ? ` (${presId})` : ""} · ${req.usuario?.nombre ?? "sin sesión"}`)
+    res.json({ ok: true })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
 // Venta por pieza agregada desde Ventas, para el producto que no la tiene
 // (p. ej. una bolsa que se vende por kilo y alguien pide 2 piezas). Solo se
 // puede crear si no existe: ya creada, su precio se cambia en Productos.
