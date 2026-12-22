@@ -55,6 +55,11 @@ export function descargarAccesoCaja() {
     'set "PERFIL=%LOCALAPPDATA%\\ElTianguisCaja"',
     'set "EDGE=%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe"',
     'if not exist "%EDGE%" set "EDGE=%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"',
+    // La primera vez deja en el escritorio un acceso con el logo (un .bat no
+    // puede llevar ícono): ese acceso abre la caja igual, sin cuadro.
+    'if not exist "%PERFIL%" mkdir "%PERFIL%"',
+    `if not exist "%PERFIL%\\eltianguis.ico" curl.exe -s -L -o "%PERFIL%\\eltianguis.ico" "${url}favicon.ico"`,
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $l=Join-Path $d 'El Tianguis - Caja.lnk'; if (-not (Test-Path $l)) { $s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); $s.TargetPath=$env:EDGE; $s.Arguments='--user-data-dir=\\\"'+$env:PERFIL+'\\\" --kiosk-printing --app=${url}'; $s.IconLocation=$env:PERFIL+'\\eltianguis.ico'; $s.Description='El Tianguis - caja, imprime directo'; $s.Save() }"`,
     `start "" "%EDGE%" --user-data-dir="%PERFIL%" --kiosk-printing --app=${url}`,
     "",
   ].join("\r\n")
