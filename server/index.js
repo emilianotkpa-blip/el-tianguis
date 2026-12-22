@@ -2778,8 +2778,10 @@ function faltaEnCorte(c) {
   if (c.retirado === "" || c.retirado == null) return "Escribe cuánto en billetes te llevas (0 si nada)"
   if (c.monedasCaja === "" || c.monedasCaja == null) return "Escribe las monedas en caja (0 si no hay)"
   if (c.monedasCajon === "" || c.monedasCajon == null) return "Escribe las monedas en cajón (0 si no hay)"
-  const sinContar = BILLETES.filter(d => c.billetes?.[d] === "" || c.billetes?.[d] == null)
-  if (sinContar.length) return `Cuenta los billetes que se quedan: falta ${sinContar.map(d => "$" + d).join(", ")} (0 si no hay)`
+  // Basta con una denominación: las que se dejan vacías cuentan como 0
+  // (a veces solo se dejan de $50 y $100)
+  const contados = BILLETES.filter(d => c.billetes?.[d] !== "" && c.billetes?.[d] != null)
+  if (!contados.length) return "Cuenta los billetes que se quedan (al menos una denominación; 0 si no se deja ninguno)"
   return null
 }
 

@@ -154,7 +154,7 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
     !c.quien && "quién hace el corte",
     c.retirado === "" && "lo que te llevas",
     (c.monedasCaja === "" || c.monedasCajon === "") && "las monedas",
-    BILLETES.some(d => c.billetes[d] === "") && "todos los billetes",
+    BILLETES.every(d => c.billetes[d] === "") && "los billetes que se quedan (al menos uno)",
   ].filter(Boolean) : []
 
   const gastos = datos?.resumen?.gastos ?? []
@@ -271,18 +271,20 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
 
           <div className="ct-seccion">
             <div className="ct-sec-titulo"><span>Billetes que se quedan</span><strong>{fmtMoney(totales.billetes)}</strong></div>
+            <div className="ct-ayuda">Pon solo los que dejas; los vacíos cuentan como 0.</div>
             <div className="ct-billetes">
               {BILLETES.map(d => {
                 const v = c.billetes[d]; const n = parseInt(v, 10) || 0
+                const ninguno = BILLETES.every(x => c.billetes[x] === "")
                 return (
-                  <div key={d} className={"ct-billete" + (v === "" ? " ct-falta" : "")}>
+                  <div key={d} className={"ct-billete" + (v === "" && ninguno ? " ct-falta" : "") + (v === "" && !ninguno ? " ct-vacio" : "")}>
                     <span className="ct-den">${d.toLocaleString("es-MX")}</span>
                     <div className="ct-stepper">
                       <button type="button" onClick={() => cambiarBillete(d, String(Math.max(0, n - 1)))} disabled={v === "" || n <= 0} aria-label={`Quitar un billete de ${d}`}>−</button>
                       <input inputMode="numeric" value={v} placeholder="—" onChange={e => cambiarBillete(d, e.target.value.replace(/\D/g, ""))} aria-label={`Billetes de ${d}`} />
                       <button type="button" onClick={() => cambiarBillete(d, String(n + 1))} aria-label={`Agregar un billete de ${d}`}>+</button>
                     </div>
-                    <span className="ct-sub">{v === "" ? "sin contar" : fmtMoney(n * d)}</span>
+                    <span className="ct-sub">{v === "" ? (ninguno ? "sin contar" : "—") : fmtMoney(n * d)}</span>
                   </div>
                 )
               })}
