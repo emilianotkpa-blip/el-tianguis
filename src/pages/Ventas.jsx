@@ -7,7 +7,7 @@ import PresPicker, { AbrirCajaModal, CartItemPreciosModal } from "../components/
 import { TilesSkeleton } from "../components/Skeleton"
 import Select from "../components/Select"
 import { SUCURSALES, TIPOS_CONFIG } from "../data"
-import { getCatalogo, postNota, crearBorrador, confirmarNota, cancelarBorrador, getClientes, postAbrirCaja, printFolio, getPromos, guardarItemsBorrador, getStockComprometido, actualizarPrecio, getPerfil, precioGrupo } from "../api"
+import { getCatalogo, postNota, crearBorrador, confirmarNota, cancelarBorrador, getClientes, postAbrirCaja, printFolio, getPromos, guardarItemsBorrador, getStockComprometido, actualizarPrecio, getPerfil, precioGrupo, agregarPieza } from "../api"
 import PrecioEditable, { NubeActualizado } from "../components/PrecioEditable"
 import ProductoLibre from "../components/ProductoLibre"
 import { puedeEditarPrecios } from "../../shared/roles"
@@ -357,7 +357,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   const disponibleDe = (p) => Math.max(0, (p.stock?.[suc] ?? 0) - (comprometido[p.sku] ?? 0))
 
   const handleProductoClick = (p) => {
-    const pres    = (p.presentaciones || [])
+    const pres    = (p.presentaciones || []).filter(x => x.activo !== false)
     const agotado = disponibleDe(p) <= 0
 
     if (pres.length === 0) {
@@ -427,13 +427,41 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
         return
       }
     } else {
-      if (stockBase - enCarrito <= 0) {
+      // La pieza de una bolsa descuenta gramos: cabe si quedan sus gramos
+      const f = pres.nivel === "pieza" && Number(pres.factor) > 1 ? Number(pres.factor) : 1
+      if (stockBase - enCarrito * f < f) {
         addToast({ kind: "warn", msg: `Sin stock: ${p.name} en ${suc}` })
         return
       }
     }
 
     addToCartWithPres(p, pres)
+  }
+
+  // Crear la venta por pieza desde la ventana de presentaciones (solo con
+  // permiso de precios). Devuelve la presentación para meterla a la nota.
+  const crearPieza = async (prod, datos) => {
+    try {
+      const r = await agregarPieza(prod._id, datos)
+      setProductos(prev => prev.map(p => p.sku === prod.sku ? { ...p, presentaciones: r.presentaciones } : p))
+      const g = r.presentacion.factor
+      addToast({ kind: "ok", msg: r.estimado
+        ? `${prod.name}: pieza a ${fmtMoney(r.presentacion.precio)} (≈ ${g} g, calculado por precio; corrígelo en Productos)`
+        : `${prod.name}: ahora se vende por pieza a ${fmtMoney(r.presentacion.precio)}` })
+      return r.presentacion
+    } catch (err) {
+      addToast({ kind: "err", msg: `No se agregó la pieza: ${err.message}` })
+      throw err
+    }
+  }
+
+  // La pieza de lo que se vende por peso, o la que se agregó desde Ventas, ya
+  // no se corrige aquí: su precio (y sus gramos) se cambian en Productos.
+  const precioBloqueado = (it) => {
+    if (it.nivel !== "pieza") return false
+    const prod = productos.find(p => p.sku === it.sku)
+    const pres = prod?.presentaciones?.find(x => String(x.id) === String(it.presId).replace(/_may$/, ""))
+    return prod?.unidadBase === "gramo" || pres?.agregadaEn === "ventas"
   }
 
   const confirmarAbrirCaja = async () => {
@@ -918,6 +946,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
           producto={presModal} suc={suc} cart={cart}
           onSelect={handlePresSelect}
           onClose={() => setPresModal(null)}
+          onAgregarPieza={editaPrecios ? (datos) => crearPieza(presModal, datos) : undefined}
         />
       )}
       {cajaModal && (
@@ -1138,7 +1167,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                           <input type="number" min="1" value={it.qty} onChange={e => setQty(it.key, parseInt(e.target.value) || 0)} />
                           <button onClick={() => incrementQty(it.key)}>+</button>
                         </div>
-                        <PrecioEditable precio={it.precio} marca={marcaDe(it)} editable={editaPrecios || it.tipo === "libre"} grupo={it.tipo === "libre" ? null : grupoDe(it)} onGuardar={(n, o) => guardarPrecio(it, n, o)} />
+                        <PrecioEditable precio={it.precio} marca={marcaDe(it)} editable={(editaPrecios && !precioBloqueado(it)) || it.tipo === "libre"} grupo={it.tipo === "libre" ? null : grupoDe(it)} onGuardar={(n, o) => guardarPrecio(it, n, o)} />
                       </div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>

@@ -1187,6 +1187,46 @@ app.patch("/api/catalogo/:id/precio", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+// Venta por pieza agregada desde Ventas, para el producto que no la tiene
+// (p. ej. una bolsa que se vende por kilo y alguien pide 2 piezas). Solo se
+// puede crear si no existe: ya creada, su precio se cambia en Productos.
+// En lo que se vende por peso la pieza descuenta gramos: los que diga la
+// tienda (piezas por kilo) o, si no se sabe, los que equivalen por precio.
+app.post("/api/catalogo/:id/pieza", async (req, res) => {
+  const id = parseInt(req.params.id, 10)
+  const precio = Math.round(Number(req.body?.precio) * 100) / 100
+  const porKilo = Number(req.body?.piezasPorKilo) || 0
+  if (!id) return res.status(400).json({ error: "Producto no válido" })
+  if (sinPermisoPrecios(req, res)) return
+  if (!(precio > 0)) return res.status(400).json({ error: "El precio de la pieza tiene que ser mayor a 0" })
+  try {
+    const [p] = await nocoGet(T.productos, `&where=(Id,eq,${id})`)
+    if (!p) return res.status(404).json({ error: "Producto no encontrado" })
+    const pres = presDe(p)
+    if (pres.some(x => x.nivel === "pieza" && x.activo !== false)) {
+      return res.status(409).json({ error: "Este producto ya se vende por pieza; su precio se cambia en Productos" })
+    }
+    const porPeso = pres.some(x => x.nivel === "gramo") || pres.some(x => x.id === "kilo" && Number(x.factor) === 1000)
+    let factor = 1, estimado = false
+    if (porPeso) {
+      const kilo = pres.find(x => x.activo !== false && Number(x.factor) === 1000 && Number(x.precio) > 0)
+      if (porKilo > 0) factor = Math.max(1, Math.round(1000 / porKilo))
+      else if (kilo) { factor = Math.max(1, Math.round(precio / Number(kilo.precio) * 1000)); estimado = true }
+      else return res.status(400).json({ error: "Di cuántas piezas trae un kilo: no hay precio de 1 kg para calcularlo" })
+    }
+    let pid = "pza", n = 2
+    while (pres.some(x => x.id === pid)) pid = `pza_${n++}`
+    const nueva = {
+      id: pid, label: "Pieza", factor, nivel: "pieza", precio, activo: true,
+      descuento: false, codigoBarras: "", mayoreo: false, precioMayoreo: 0,
+      agregadaEn: "ventas", porQuien: quienCambia(req), fecha: fechaNegocio(), ...(estimado ? { factorEstimado: true } : {}),
+    }
+    const lista = [...pres, nueva]
+    await nocoPatch(T.productos, { Id: id, Presentaciones: JSON.stringify(lista) })
+    res.json({ ok: true, presentacion: nueva, presentaciones: lista, estimado })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
 // ── Grupos de productos ────────────────────────────────
 // Un grupo junta productos que sí existen (cada uno con su código y su propio
 // inventario), p. ej. las bolsas Polpusa de 15x25 a 30x40, que valen lo mismo.

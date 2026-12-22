@@ -1,12 +1,38 @@
+import { useState } from "react"
 import Icon from "./Icon"
 import { fmtMoney } from "../utils"
 
+// "1 kg", "104 g" o "50 pzs", según cómo se lleva el inventario del producto
+const cantidadDe = (producto, p) => {
+  const f = Number(p.factor) || 0
+  if (producto.unidadBase !== "gramo") return `${f} pzs`
+  if (p.nivel === "pieza") return `≈ ${f} g c/u`
+  return f >= 1000 ? `${f / 1000} kg` : `${f} g`
+}
+
 // ── Modal de selección de presentación ─────────────────
-export default function PresPicker({ producto, suc, onSelect, onClose, cart }) {
+// onAgregarPieza: solo llega con permiso de precios. Ofrece crear la venta por
+// pieza en lo que no la tiene; ya creada, su precio se cambia en Productos.
+export default function PresPicker({ producto, suc, onSelect, onClose, cart, onAgregarPieza }) {
   const isBolsa = producto.tipo === "bolsas"
   const pres    = (producto.presentaciones || []).filter(p =>
-    isBolsa ? p.id !== "detalle" : p.id !== "kilo"
+    p.activo !== false && (isBolsa ? p.id !== "detalle" : p.id !== "kilo")
   )
+  const tienePieza = (producto.presentaciones || []).some(p => p.nivel === "pieza" && p.activo !== false)
+  const porPeso = producto.unidadBase === "gramo"
+  const [piezaAbierta, setPiezaAbierta] = useState(false)
+  const [pzPrecio, setPzPrecio] = useState("")
+  const [pzPorKilo, setPzPorKilo] = useState("")
+  const [pzGuardando, setPzGuardando] = useState(false)
+  const crearPieza = async () => {
+    const precio = Math.round(parseFloat(String(pzPrecio).replace(",", ".")) * 100) / 100
+    if (!(precio > 0) || pzGuardando) return
+    setPzGuardando(true)
+    try {
+      const nueva = await onAgregarPieza({ precio, piezasPorKilo: Number(pzPorKilo) || 0 })
+      if (nueva) onSelect(nueva)
+    } catch { /* el aviso lo da Ventas */ } finally { setPzGuardando(false) }
+  }
   const niveles = producto.stockNiveles?.[suc] ?? {}
   const baseStock = producto.stock?.[suc] ?? 0
   const paqDisp   = niveles.paq   ?? 0
@@ -54,6 +80,9 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart }) {
               dispReal = baseStock > 0
                 ? Math.floor(baseStock / factor) - enCarrito
                 : cajasDisp - enCarrito
+            } else if (p.nivel === "pieza" && factor > 1) {
+              // pieza que descuenta gramos (bolsa vendida por pieza)
+              dispReal = Math.floor(baseStock / factor) - enCarrito
             } else {
               dispReal = baseStock > 0
                 ? baseStock - enCarrito
@@ -94,10 +123,10 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart }) {
                           ? "⚠ Sin stock disponible"
                           : necesitaAbrirCaja
                             ? `📦 Requiere abrir caja · ${dispReal} disp.`
-                            : `${p.factor} pzs · ${dispReal} disp.${enCarrito > 0 ? ` (${enCarrito} en nota)` : ""}`
+                            : `${cantidadDe(producto, p)} · ${dispReal} disp.${enCarrito > 0 ? ` (${enCarrito} en nota)` : ""}`
                         : "Cantidad libre"
                       }
-                      {precioPza && !insuficiente && !necesitaAbrirCaja && (
+                      {precioPza && !porPeso && !insuficiente && !necesitaAbrirCaja && (
                         <span style={{ marginLeft: 6 }}>${precioPza.toFixed(2)}/pza</span>
                       )}
                     </div>
@@ -144,6 +173,36 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart }) {
             )
           })}
         </div>
+        {onAgregarPieza && !tienePieza && (
+          piezaAbierta ? (
+            <div className="pieza-nueva">
+              <div className="pieza-nueva-titulo">Vender por pieza</div>
+              <div className="pieza-nueva-campos">
+                <label>Precio de la pieza
+                  <input autoFocus type="number" inputMode="decimal" min="0" step="0.5" value={pzPrecio}
+                    onChange={e => setPzPrecio(e.target.value)} onKeyDown={e => { if (e.key === "Enter") crearPieza() }} placeholder="$" />
+                </label>
+                {porPeso && (
+                  <label>Piezas en 1 kg <span className="muted">(si lo sabes)</span>
+                    <input type="number" inputMode="numeric" min="0" step="1" value={pzPorKilo}
+                      onChange={e => setPzPorKilo(e.target.value)} onKeyDown={e => { if (e.key === "Enter") crearPieza() }} placeholder="Se calcula por precio" />
+                  </label>
+                )}
+              </div>
+              <p className="muted pieza-nueva-nota">Queda guardada en el producto. Después, su precio se cambia en Productos.</p>
+              <div style={{ display: "flex", gap: 8 }}>
+                <button className="btn btn-ghost btn-sm" onClick={() => setPiezaAbierta(false)} disabled={pzGuardando}>Cancelar</button>
+                <button className="btn btn-wine btn-sm" style={{ flex: 1 }} onClick={crearPieza} disabled={pzGuardando || !(parseFloat(pzPrecio) > 0)}>
+                  {pzGuardando ? "Guardando…" : "Agregar pieza a la nota"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button className="btn btn-default" style={{ width: "100%", marginTop: 10 }} onClick={() => setPiezaAbierta(true)}>
+              <Icon name="plus" size={13} /> Vender por pieza
+            </button>
+          )
+        )}
         <button className="btn btn-default" style={{ width: "100%", marginTop: 12 }} onClick={onClose}>Cancelar</button>
       </div>
     </div>
@@ -152,7 +211,7 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart }) {
 
 // ── Modal de precios por presentación (en la nota) ─────
 export function CartItemPreciosModal({ item, producto, suc, onCambiar, onClose }) {
-  const pres = producto?.presentaciones ?? []
+  const pres = (producto?.presentaciones ?? []).filter(p => p.activo !== false)
   if (!pres.length) return null
   const cfg = producto
 
