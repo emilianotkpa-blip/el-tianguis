@@ -55,11 +55,13 @@ export function descargarAccesoCaja() {
     'set "PERFIL=%LOCALAPPDATA%\\ElTianguisCaja"',
     'set "EDGE=%ProgramFiles(x86)%\\Microsoft\\Edge\\Application\\msedge.exe"',
     'if not exist "%EDGE%" set "EDGE=%ProgramFiles%\\Microsoft\\Edge\\Application\\msedge.exe"',
-    // La primera vez deja en el escritorio un acceso con el logo (un .bat no
-    // puede llevar ícono): ese acceso abre la caja igual, sin cuadro.
+    // La primera vez deja un acceso con el logo (un .bat no puede llevar
+    // ícono) en el escritorio y en Inicio de Windows, para que la caja se abra
+    // sola al prender la computadora, ya sin cuadro de impresión.
     'if not exist "%PERFIL%" mkdir "%PERFIL%"',
-    `if not exist "%PERFIL%\\eltianguis.ico" curl.exe -s -L -o "%PERFIL%\\eltianguis.ico" "${url}favicon.ico"`,
-    `powershell -NoProfile -ExecutionPolicy Bypass -Command "$d=[Environment]::GetFolderPath('Desktop'); $l=Join-Path $d 'El Tianguis - Caja.lnk'; if (-not (Test-Path $l)) { $s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); $s.TargetPath=$env:EDGE; $s.Arguments='--user-data-dir=\\\"'+$env:PERFIL+'\\\" --kiosk-printing --app=${url}'; $s.IconLocation=$env:PERFIL+'\\eltianguis.ico'; $s.Description='El Tianguis - caja, imprime directo'; $s.Save() }"`,
+    // Sin curl: en Windows 7/8 no existe; PowerShell sí (con TLS 1.2 para https)
+    `if not exist "%PERFIL%\\eltianguis.ico" powershell -NoProfile -ExecutionPolicy Bypass -Command "try { [Net.ServicePointManager]::SecurityProtocol = 3072 } catch {}; (New-Object Net.WebClient).DownloadFile('${url}favicon.ico', $env:PERFIL + '\\eltianguis.ico')"`,
+    `powershell -NoProfile -ExecutionPolicy Bypass -Command "foreach ($d in @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Startup'))) { $l=Join-Path $d 'El Tianguis - Caja.lnk'; if (-not (Test-Path $l)) { $s=(New-Object -ComObject WScript.Shell).CreateShortcut($l); $s.TargetPath=$env:EDGE; $s.Arguments='--user-data-dir=\\\"'+$env:PERFIL+'\\\" --kiosk-printing --app=${url}'; $s.IconLocation=$env:PERFIL+'\\eltianguis.ico'; $s.Description='El Tianguis - caja, imprime directo'; $s.Save() } }"`,
     `start "" "%EDGE%" --user-data-dir="%PERFIL%" --kiosk-printing --app=${url}`,
     "",
   ].join("\r\n")

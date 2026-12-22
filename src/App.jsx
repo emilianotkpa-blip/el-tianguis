@@ -843,12 +843,12 @@ function SettingsModal({ onClose, addToast }) {
                   <strong style={{ color: "var(--text)" }}>Imprimir directo, sin el cuadro (computadora de caja)</strong>
                   <ol style={{ margin: "6px 0 10px", paddingLeft: 18 }}>
                     <li>En Windows, pon la impresora de tickets como <strong>predeterminada</strong> (Configuración › Impresoras).</li>
-                    <li>Descarga el acceso de caja y guárdalo en el escritorio.</li>
-                    <li>Abre el panel siempre desde ese acceso. La primera vez pide iniciar sesión.</li>
+                    <li>Descarga el acceso de caja y ábrelo una vez: deja el ícono <strong>El Tianguis - Caja</strong> en el escritorio y en el inicio de Windows.</li>
+                    <li>Desde entonces la caja se abre sola al prender la computadora; si la cierran, entra con el ícono del escritorio. La primera vez pide iniciar sesión.</li>
                   </ol>
                   Desde ahí las notas y folios salen directo. Para probar con el cuadro, abre el panel normal.
                   <div style={{ marginTop: 10 }}>
-                    <button className="btn btn-default btn-sm" onClick={() => { descargarAccesoCaja(); addToast({ kind: "ok", msg: "Guarda el archivo en el escritorio y abre el panel desde ahí" }) }}>
+                    <button className="btn btn-default btn-sm" onClick={() => { descargarAccesoCaja(); addToast({ kind: "ok", msg: "Abre el archivo una vez: crea el ícono en el escritorio y en el inicio de Windows" }) }}>
                       <Icon name="download" size={13} /> Descargar acceso de caja
                     </button>
                   </div>
