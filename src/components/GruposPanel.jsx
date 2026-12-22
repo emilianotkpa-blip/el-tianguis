@@ -12,6 +12,9 @@ const clave = (s) => String(s ?? "").trim().toLowerCase()
 const espera = (ms) => new Promise(r => setTimeout(r, ms))
 const EASE_OUT = [0.22, 1, 0.36, 1]
 const EASE_IN  = [0.64, 0, 0.78, 0]
+const EASE_IN_OUT = [0.65, 0, 0.35, 1]
+// Mismo ritmo para que los bloques se reacomoden juntos, sin tirones
+const REACOMODO = { layout: { duration: 0.7, ease: EASE_IN_OUT } }
 const presActivas = (p) => (p.presentaciones ?? []).filter(x => x.activo !== false && x.label)
 
 export default function GruposPanel({ productos, addToast, onCambio, onEditar }) {
@@ -91,7 +94,7 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
   const [elegidos, setElegidos] = useState([])     // productos por agregar, aún sin guardar
   // Subida animada: los elegidos pasan a "Subiendo" (uno por uno), luego a
   // "Listos" con palomita y al final suben a la nube.
-  const [fase, setFase] = useState("idle")         // idle | subiendo | nube
+  const [fase, setFase] = useState("idle")         // idle | subiendo | cerrando | nube
   const [cola, setCola] = useState([])             // [{ p, estado: espera|subiendo }]
   const [listos, setListos] = useState([])
   const [recien, setRecien] = useState([])         // ids que acaban de entrar: llegan animados a la tabla
@@ -155,7 +158,10 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
 
     if (!ok.length) { setFase("idle"); setListos([]); setOcupado(false); return }
     await pausa(450)
-    // Se cierra el bloque del medio, "Listos" se extiende y todo sube a la nube.
+    // Primero se cierra el bloque del medio y "Listos" se extiende (solo eso,
+    // para que se vea fluido); ya extendido, todo sube a la nube.
+    setFase("cerrando")
+    await pausa(800)
     // La nube avisa cuando terminó su giro con la palomita.
     await new Promise(res => { finNube.current = res; setFase("nube") })
     await onCambio?.()
@@ -256,7 +262,8 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
 
           <LayoutGroup id={`grupo-${clave(nombre)}`}>
             <div className="grupo-agregar">
-              <motion.div layout className="grupo-buscar">
+              {/* Solo se reacomoda durante la subida: al terminar, la tabla crece arriba y no debe arrastrarlo */}
+              <motion.div layout={fase !== "idle"} transition={REACOMODO} className="grupo-buscar">
                 <input placeholder="Agregar productos: busca y marca varios…" value={buscar} onChange={e => setBuscar(e.target.value)} disabled={fase !== "idle"} />
                 {candidatos.length > 0 && (
                   <div className="grupo-sugerencias">
@@ -287,12 +294,11 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
                 )}
               </motion.div>
 
-              <AnimatePresence initial={false}>
-                {conBloques && fase !== "nube" && (
-                  <motion.div key="medio" layout className="grupo-bloque grupo-bloque-medio"
+              <AnimatePresence initial={false} mode="popLayout">
+                {conBloques && fase !== "nube" && fase !== "cerrando" && (
+                  <motion.div key="medio" layout transition={REACOMODO} className="grupo-bloque grupo-bloque-medio"
                     initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, scaleX: 0.2, transition: { duration: 0.35, ease: EASE_IN } }}
-                    style={{ originX: 1 }}>
+                    exit={{ opacity: 0, scale: 0.94, transition: { duration: 0.4, ease: EASE_IN_OUT } }}>
                     <div className="grupo-bloque-titulo">Subiendo {cola.length > 0 ? `(${cola.length})` : ""}</div>
                     {cola.length === 0 && fase === "idle" && <p className="grupo-bloque-vacio">Aquí se van subiendo uno por uno</p>}
                     <div className="grupo-bloque-lista">
@@ -310,18 +316,18 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
 
               <AnimatePresence initial={false}>
                 {conBloques && (
-                  <motion.div key="listos" layout className={`grupo-bloque grupo-bloque-listos ${fase === "nube" ? "en-nube" : ""}`}
-                    initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0 }}
-                    transition={{ layout: { duration: 0.5, ease: EASE_OUT } }}>
-                    <div className="grupo-bloque-titulo">{fase === "nube" ? "Guardando en la nube" : `Listos ${listos.length ? `(${listos.length})` : ""}`}</div>
+                  <motion.div key="listos" layout className={`grupo-bloque grupo-bloque-listos ${fase === "nube" || fase === "cerrando" ? "en-nube" : ""}`}
+                    initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, transition: { duration: 0.12 } }}
+                    transition={REACOMODO}>
+                    <motion.div layout="position" transition={REACOMODO} className="grupo-bloque-titulo">{fase === "nube" ? "Guardando en la nube" : `Listos ${listos.length ? `(${listos.length})` : ""}`}</motion.div>
                     {listos.length === 0 && fase === "idle" && <p className="grupo-bloque-vacio">Aquí llegan con su palomita</p>}
                     {fase === "nube"
                       ? <SubidaNube items={listos} onFin={() => { finNube.current?.(); finNube.current = null }} reduce={reduce} />
                       : (
                         <div className="grupo-bloque-lista">
                           {listos.map(p => (
-                            <motion.div key={p._id} layoutId={`gm-${p._id}`} className="grupo-item listo"
-                              transition={{ type: "spring", stiffness: 260, damping: 26 }}>
+                            <motion.div key={p._id} layoutId={`gm-${p._id}`} layout="position" className="grupo-item listo"
+                              transition={fase === "cerrando" ? REACOMODO : { type: "spring", stiffness: 260, damping: 26 }}>
                               <motion.span className="grupo-item-icono ok" initial={{ scale: 0 }} animate={{ scale: 1 }}
                                 transition={{ type: "spring", stiffness: 420, damping: 16, delay: 0.15 }}>
                                 <Icon name="check" size={11} />
@@ -343,44 +349,64 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
   )
 }
 
-// Todo lo de "Listos" sube a una nube; la nube baja al centro, gira y muestra
-// la palomita verde. Avisa con onFin cuando terminó, para seguir con la tabla.
+// Todo lo de "Listos" sube a una nube; la nube baja al centro y, con media
+// vuelta, se transforma en un círculo verde con la palomita (la nube se va).
+// Avisa con onFin cuando terminó, para seguir con la tabla.
 function SubidaNube({ items, onFin, reduce }) {
-  const [paso, setPaso] = useState("subir")   // subir | centro | palomita
+  const [paso, setPaso] = useState("subir")   // subir | centro | circulo
   const fin = useRef(onFin)
   fin.current = onFin
   useEffect(() => {
-    const subir = reduce ? 0 : 450 + Math.min(items.length, 20) * 55
+    // 0.7 s para acomodarse bajo la nube + lo que tardan en subir
+    const subir = reduce ? 0 : 1250 + Math.min(items.length, 20) * 55
     const t = [
       setTimeout(() => setPaso("centro"), subir),
-      setTimeout(() => setPaso("palomita"), subir + (reduce ? 0 : 900)),
-      setTimeout(() => fin.current?.(), subir + (reduce ? 300 : 1900)),
+      setTimeout(() => setPaso("circulo"), subir + (reduce ? 0 : 450)),
+      setTimeout(() => fin.current?.(), subir + (reduce ? 300 : 1750)),
     ]
     return () => t.forEach(clearTimeout)
   }, [])  // eslint-disable-line react-hooks/exhaustive-deps
 
+  const morfo = { duration: 0.75, ease: EASE_IN_OUT }
+  const esCirculo = paso === "circulo"
   return (
     <div className="grupo-nube-escena">
       <motion.div className="grupo-nube-grande"
         initial={{ opacity: 0, scale: 0.4, y: 0 }}
-        animate={paso === "subir"
-          ? { opacity: 1, scale: 1, y: 0, rotate: 0 }
-          : { opacity: 1, scale: paso === "palomita" ? 1.12 : 1.25, y: 70, rotate: paso === "centro" ? 360 : 360 }}
-        transition={paso === "subir"
-          ? { type: "spring", stiffness: 240, damping: 18 }
-          : paso === "centro"
-            ? { y: { duration: 0.5, ease: EASE_OUT }, rotate: { duration: 0.85, ease: [0.65, 0, 0.35, 1] }, scale: { duration: 0.5 } }
-            : { type: "spring", stiffness: 300, damping: 14 }}>
-        <Nube size={54} conPalomita={paso === "palomita"} />
+        animate={{ opacity: 1, scale: 1, y: paso === "subir" ? 0 : 70 }}
+        transition={{ opacity: { duration: 0.3 }, scale: { type: "spring", stiffness: 240, damping: 18 }, y: { duration: 0.5, ease: EASE_OUT } }}>
+        <div className="grupo-morfo">
+          <motion.div className="grupo-morfo-capa"
+            animate={esCirculo ? { rotate: 160, scale: 0.4, opacity: 0 } : { rotate: 0, scale: 1, opacity: 1 }}
+            transition={morfo}>
+            <Nube size={64} />
+          </motion.div>
+          <motion.div className="grupo-morfo-capa"
+            initial={false}
+            animate={esCirculo ? { rotate: 0, scale: 1, opacity: 1 } : { rotate: -160, scale: 0.4, opacity: 0 }}
+            transition={{ ...morfo, delay: esCirculo ? 0.1 : 0 }}>
+            <svg width="58" height="58" viewBox="0 0 58 58" aria-hidden="true">
+              <circle cx="29" cy="29" r="27" fill="var(--ok, #1f9d55)" />
+              <motion.path d="M17 30l8 8 16-17" fill="none" stroke="#fff" strokeWidth="5" strokeLinecap="round" strokeLinejoin="round"
+                initial={{ pathLength: 0, opacity: 0 }}
+                animate={esCirculo ? { pathLength: 1, opacity: 1 } : { pathLength: 0, opacity: 0 }}
+                transition={{ duration: 0.4, ease: EASE_OUT, delay: esCirculo ? 0.7 : 0 }} />
+            </svg>
+          </motion.div>
+        </div>
       </motion.div>
       <div className="grupo-nube-items">
         {items.map((p, i) => (
-          <motion.div key={p._id} className="grupo-item listo"
-            initial={{ opacity: 1, y: 0, scale: 1 }}
-            animate={{ opacity: 0, y: -(48 + i * 34), scale: 0.3 }}
-            transition={{ duration: 0.55, ease: EASE_IN, delay: 0.15 + Math.min(i, 20) * 0.055 }}>
-            <span className="grupo-item-icono ok"><Icon name="check" size={11} /></span>
-            <span className="grupo-item-nombre">{p.name}</span>
+          // Afuera: se desliza de la lista a su lugar bajo la nube (mismo
+          // layoutId). Adentro: ya acomodado, sube y se mete a la nube.
+          <motion.div key={p._id} layoutId={`gm-${p._id}`} layout="position" className="grupo-nube-item" transition={REACOMODO}>
+            <motion.div className="grupo-item listo"
+              initial={{ opacity: 1, y: 0, scale: 1 }}
+              animate={{ opacity: 0, y: -(48 + i * 34), scale: 0.3 }}
+              transition={{ duration: 0.55, ease: EASE_IN, delay: 0.75 + Math.min(i, 20) * 0.055 }}>
+              <span className="grupo-item-icono ok"><Icon name="check" size={11} /></span>
+              <span className="grupo-item-nombre">{p.name}</span>
+            </motion.div>
           </motion.div>
         ))}
       </div>

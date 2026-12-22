@@ -4696,13 +4696,13 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .grupo-sugerencias { position: static; margin-top: 4px; box-shadow: none; }
 
 /* Grupos › agregar con animación: Buscar | Subiendo | Listos → nube */
-.grupo-agregar { display: flex; gap: 10px; align-items: stretch; }
+.grupo-agregar { display: flex; gap: 10px; align-items: stretch; position: relative; }
 .grupo-buscar { flex: 1.6 1 0; min-width: 0; }
 .grupo-bloque {
   flex: 1 1 0; min-width: 0; min-height: 170px; position: relative;
   border: 1px dashed var(--border-strong); border-radius: var(--radius-md); background: var(--bg-sunken); padding: 10px;
 }
-.grupo-bloque-listos.en-nube { flex: 2.2 1 0; border-style: solid; overflow: hidden; }
+.grupo-bloque-listos.en-nube { flex: 2.2 1 0; border-style: solid; }
 .grupo-bloque-lista, .grupo-elegidos { position: relative; z-index: 3; }
 .grupo-bloque-titulo { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); margin-bottom: 8px; }
 .grupo-bloque-vacio { margin: 24px 0 0; text-align: center; font-size: var(--fs-sm); color: var(--text-muted); }
@@ -4722,7 +4722,7 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .grupo-nube-escena { position: relative; height: 230px; display: flex; justify-content: center; }
 .grupo-nube-grande { position: relative; z-index: 2; color: var(--wine-700); height: max-content; }
 .grupo-nube-items { position: absolute; left: 10px; right: 10px; top: 64px; display: flex; flex-direction: column; gap: 6px; align-items: center; }
-.grupo-nube-items .grupo-item { max-width: 280px; width: 100%; }
+.grupo-nube-item { max-width: 280px; width: 100%; }
 .grupo-nube-svg { display: block; overflow: visible; }
 .grupo-tabla-envoltura { position: relative; }
 .grupo-nube-tabla {
@@ -4738,3 +4738,7 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 @media (prefers-reduced-motion: reduce) {
   .grupo-giro, .grupo-fila-nueva td { animation: none; }
 }
+.grupo-morfo { position: relative; width: 72px; height: 60px; }
+.grupo-morfo-capa { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+/* Mismo ancho en "Listos" y bajo la nube: así solo se desplazan, sin estirarse */
+.grupo-bloque-listos .grupo-bloque-lista .grupo-item { max-width: 280px; width: 100%; }
