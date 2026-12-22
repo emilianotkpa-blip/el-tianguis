@@ -81,12 +81,24 @@ http.createServer((req, res) => {
   req.on("data", d => cuerpo += d)
   req.on("end", () => {
     const u = new URL(req.url, "http://x")
+    // Tablas de la base: listar y crear (las crea el servidor, p. ej. TurnosCaja)
+    const base = /^\/api\/v2\/meta\/bases\/([^/]+)\/tables$/.exec(u.pathname)
+    if (base) {
+      if (req.method === "POST") {
+        const d = JSON.parse(cuerpo || "{}")
+        const id = "sb_" + String(d.title || d.table_name).toLowerCase()
+        tablas[id] = { nombre: d.title || d.table_name, filas: [], columnas: new Set(["Id", "CreatedAt", "UpdatedAt", ...(d.columns ?? []).map(x => x.title)]) }
+        console.log("  tabla nueva:", tablas[id].nombre)
+        return enviar(res, 200, { id, title: tablas[id].nombre })
+      }
+      return enviar(res, 200, { list: Object.entries(tablas).map(([id, t]) => ({ id, title: t.nombre, table_name: t.nombre })) })
+    }
     const meta = /^\/api\/v2\/meta\/tables\/([^/]+)(\/columns)?$/.exec(u.pathname)
     if (meta) {
       const t = tablas[meta[1]]
       if (!t) return enviar(res, 404, { msg: "tabla" })
       if (req.method === "POST") { t.columnas.add(JSON.parse(cuerpo || "{}").title); return enviar(res, 200, {}) }
-      return enviar(res, 200, { columns: [...t.columnas].map(title => ({ title, column_name: title })) })
+      return enviar(res, 200, { base_id: "sandbox", columns: [...t.columnas].map(title => ({ title, column_name: title })) })
     }
     if (u.pathname.startsWith("/api/v2/storage/upload")) return enviar(res, 200, [{ path: `sandbox/${Date.now()}.jpg`, mimetype: "image/jpeg" }])
 

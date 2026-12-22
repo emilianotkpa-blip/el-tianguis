@@ -7,6 +7,7 @@ import ElegirSucursal from "../components/ElegirSucursal"
 import Select from "../components/Select"
 import Stepper from "../components/Stepper"
 import NotaImpresa from "../components/NotaImpresa"
+import GastosCaja from "../components/GastosCaja"
 import { getCaja, getCajaPorFolio, editarNotaCaja, cobrarNota, cancelarNota, getCatalogo, getHistorialCaja } from "../api"
 import { fmtMoney, todayISO, horaLocal, precioMenudeo } from "../utils"
 import { soloProductos, soloDescuentos, sumaDescuentos } from "../promos"
@@ -440,6 +441,7 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
   const [wizardNota, setWizardNota]     = useState(null)
   const [previewNota, setPreviewNota]   = useState(null)
   const [ventaRapida, setVentaRapida] = useState(false)
+  const [gastosAbierto, setGastosAbierto] = useState(false)
 
   // Historial
   const [vista, setVista]         = useState("cola")
@@ -765,6 +767,8 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
         />
       )}
 
+      <GastosCaja open={gastosAbierto} onClose={() => setGastosAbierto(false)} sucursal={sucursalActiva} user={user} addToast={addToast} />
+
       <div className="page">
         <div className="page-header">
           <div>
@@ -779,6 +783,10 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
             {/* El cajero puede vender sin pasar por el flujo de tres pasos */}
             <button className="btn btn-wine" disabled={sinSucursal} title={porQueNo} onClick={() => setVentaRapida(true)}>
               <Icon name="cart" size={14} /> Venta rápida
+            </button>
+            {/* Efectivo que sale del cajón: se descuenta solo en el siguiente corte */}
+            <button className="btn btn-default" disabled={sinSucursal} title={porQueNo} onClick={() => setGastosAbierto(true)}>
+              <Icon name="money" size={14} /> Gastos
             </button>
             <div className="range-toggle">
               <button className={vista === "cola"      ? "active" : ""} onClick={() => { setVista("cola"); setSelected(null) }}>Cola</button>

@@ -2415,6 +2415,237 @@ app.patch("/api/caja/:id/cobrar", exigeSucursal(), async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+// ── Flujo de efectivo: turnos de caja y gastos ─────────
+// Cada sucursal abre su caja al empezar el día (fondo inicial), hace cortes
+// al cambiar de personal y cierra al final. Todo queda guardado: es la
+// bitácora que dirección consulta sin límite de tiempo.
+//   Turnos de caja: un renglón por turno (apertura → corte o cierre).
+//   Gastos de caja: efectivo que sale del cajón (comida, limpieza…); se
+//   descuenta solo en el siguiente corte.
+// Las tablas se crean solas en la misma base de NocoDB si no existen.
+const TABLAS_CAJA = {
+  turnos: {
+    titulo: "TurnosCaja", env: "NOCO_TABLE_TURNOS_CAJA",
+    columnas: [
+      ["Sucursal", "SingleLineText"], ["Fecha", "SingleLineText"], ["Estado", "SingleLineText"],
+      ["AbrioPor", "SingleLineText"], ["AbrioEmail", "SingleLineText"], ["AbrioHora", "SingleLineText"],
+      ["FondoInicial", "Decimal"], ["FondoDetalle", "LongText"],
+      ["Corte", "LongText"], ["TipoCierre", "SingleLineText"],
+      ["CerroPor", "SingleLineText"], ["CerroEmail", "SingleLineText"], ["RecibioPor", "SingleLineText"], ["CerroHora", "SingleLineText"],
+      ["Retirado", "Decimal"], ["MonedasCaja", "Decimal"], ["MonedasCajon", "Decimal"],
+      ["BilletesDejados", "LongText"], ["TotalDejado", "Decimal"], ["TotalGastos", "Decimal"],
+      ["EfectivoCobrado", "Decimal"], ["EfectivoEsperado", "Decimal"], ["Diferencia", "Decimal"],
+      ["EntroDespues", "Decimal"], ["Notas", "LongText"],
+    ],
+  },
+  gastos: {
+    titulo: "GastosCaja", env: "NOCO_TABLE_GASTOS_CAJA",
+    columnas: [
+      ["TurnoId", "Number"], ["Sucursal", "SingleLineText"], ["Fecha", "SingleLineText"], ["Hora", "SingleLineText"],
+      ["Concepto", "SingleLineText"], ["Detalle", "SingleLineText"], ["Monto", "Decimal"],
+      ["Por", "SingleLineText"], ["PorEmail", "SingleLineText"], ["Anulado", "Checkbox"], ["AnuladoPor", "SingleLineText"],
+    ],
+  },
+}
+const tablaCajaLista = new Map()   // clave → id de tabla (o promesa en curso)
+
+const nocoMeta = async (ruta, opciones = {}) => {
+  const r = await fetch(`${NOCO_URL}/api/v2/meta/${ruta}`, {
+    ...opciones, headers: { "xc-token": NOCO_TOKEN, "Content-Type": "application/json", ...(opciones.headers ?? {}) },
+  })
+  const texto = await r.text()
+  let datos = null
+  try { datos = texto ? JSON.parse(texto) : null } catch { datos = texto }
+  if (!r.ok) throw new Error(`NocoDB meta ${r.status}: ${typeof datos === "string" ? datos : JSON.stringify(datos)}`.slice(0, 300))
+  return datos
+}
+
+async function tablaCaja(clave) {
+  if (tablaCajaLista.has(clave)) return tablaCajaLista.get(clave)
+  const def = TABLAS_CAJA[clave]
+  const tarea = (async () => {
+    let id = process.env[def.env]
+    if (!id) {
+      const { base_id } = await nocoMeta(`tables/${T.ventas}`)
+      const lista = (await nocoMeta(`bases/${base_id}/tables`))?.list ?? []
+      id = lista.find(t => t.title === def.titulo || t.table_name === def.titulo)?.id
+      if (!id) {
+        const columnas = def.columnas.map(([title, uidt]) => ({ title, column_name: title, uidt }))
+        let creada
+        try {
+          creada = await nocoMeta(`bases/${base_id}/tables`, { method: "POST", body: JSON.stringify({ table_name: def.titulo, title: def.titulo, columns: columnas }) })
+        } catch (err) {
+          // Algunas versiones piden la llave primaria explícita
+          console.warn(`Reintentando crear ${def.titulo} con Id: ${err.message}`)
+          creada = await nocoMeta(`bases/${base_id}/tables`, { method: "POST", body: JSON.stringify({ table_name: def.titulo, title: def.titulo, columns: [{ title: "Id", column_name: "id", uidt: "ID" }, ...columnas] }) })
+        }
+        id = creada.id
+        console.log(`Tabla ${def.titulo} creada en NocoDB (${id})`)
+      }
+    }
+    // Si la tabla ya existía, que no le falte ninguna columna
+    for (const [titulo, uidt] of def.columnas) await asegurarColumna(id, titulo, uidt)
+    return id
+  })()
+  tablaCajaLista.set(clave, tarea)
+  try { return await tarea } catch (err) { tablaCajaLista.delete(clave); throw err }
+}
+
+const BILLETES = [1000, 500, 200, 100, 50, 20]
+const dinero = (n) => Math.round((Number(n) || 0) * 100) / 100
+const jsonDe = (v, def) => { if (v && typeof v === "object") return v; try { return v ? JSON.parse(v) : def } catch { return def } }
+// { "1000": 2, "200": 3 } → solo denominaciones válidas y cantidades enteras ≥ 0
+const limpiarBilletes = (b) => Object.fromEntries(BILLETES.map(d => [String(d), Math.max(0, parseInt(b?.[d] ?? b?.[String(d)], 10) || 0)]).filter(([, n]) => n > 0))
+const sumaBilletes = (b) => Object.entries(limpiarBilletes(b)).reduce((s, [d, n]) => s + Number(d) * n, 0)
+
+// Efectivo que de verdad entró por una nota: lo pagado en efectivo menos el
+// cambio. Si se combinó con tarjeta o transferencia, lo demás cubre primero.
+function efectivoDeNota(n) {
+  const pagos = jsonDe(n.Pagos_JSON, [])
+  const total = Number(n.Total) || 0
+  const ef = pagos.filter(p => String(p?.metodo ?? "").toLowerCase() === "efectivo").reduce((s, p) => s + (Number(p.monto) || 0), 0)
+  const otros = pagos.filter(p => String(p?.metodo ?? "").toLowerCase() !== "efectivo").reduce((s, p) => s + (Number(p.monto) || 0), 0)
+  return dinero(Math.max(0, Math.min(ef, total - otros)))
+}
+
+// Efectivo cobrado en una sucursal entre dos momentos (ISO)
+async function efectivoCobrado(sucursal, desde, hasta = null) {
+  const notas = await nocoGet(T.ventas, `&where=(EstadoNota,eq,pagada)&fields=Id,Folio,Sucursal,Total,Pagos_JSON,FechaPago`)
+  const d = desde ? new Date(desde).getTime() : 0
+  const h = hasta ? new Date(hasta).getTime() : Infinity
+  let total = 0, notasN = 0
+  for (const n of notas) {
+    if (normalizaSucursal(n.Sucursal) !== sucursal || !n.FechaPago) continue
+    const t = new Date(n.FechaPago).getTime()
+    if (!(t >= d && t < h)) continue
+    const e = efectivoDeNota(n)
+    if (e > 0) { total += e; notasN++ }
+  }
+  return { total: dinero(total), notas: notasN }
+}
+
+const turnoPublico = (t) => t && ({
+  id: t.Id, sucursal: t.Sucursal, fecha: t.Fecha, estado: t.Estado,
+  abrioPor: t.AbrioPor, abrioHora: t.AbrioHora, fondoInicial: dinero(t.FondoInicial), fondoDetalle: jsonDe(t.FondoDetalle, {}),
+  corte: jsonDe(t.Corte, null), tipoCierre: t.TipoCierre || null,
+  cerroPor: t.CerroPor || null, recibioPor: t.RecibioPor || null, cerroHora: t.CerroHora || null,
+  retirado: dinero(t.Retirado), monedasCaja: dinero(t.MonedasCaja), monedasCajon: dinero(t.MonedasCajon),
+  billetesDejados: jsonDe(t.BilletesDejados, {}), totalDejado: dinero(t.TotalDejado), totalGastos: dinero(t.TotalGastos),
+  efectivoCobrado: dinero(t.EfectivoCobrado), efectivoEsperado: dinero(t.EfectivoEsperado), diferencia: dinero(t.Diferencia),
+  entroDespues: dinero(t.EntroDespues),
+})
+const gastoPublico = (g) => ({
+  id: g.Id, turnoId: g.TurnoId || null, sucursal: g.Sucursal, fecha: g.Fecha, hora: g.Hora,
+  concepto: g.Concepto, detalle: g.Detalle || "", monto: dinero(g.Monto), por: g.Por || "", anulado: !!g.Anulado, anuladoPor: g.AnuladoPor || "",
+})
+
+const sucursalDe = (req) => normalizaSucursal(req.query?.sucursal ?? req.body?.sucursal)
+const quienEsCaja = (req) => ({ nombre: req.usuario?.nombre || req.body?.por || "", email: req.usuario?.email || "" })
+
+// Turno abierto (o en corte) de la sucursal; el más reciente si hubiera dos
+async function turnoActual(sucursal) {
+  const id = await tablaCaja("turnos")
+  const filas = await nocoGet(id, `&where=(Sucursal,eq,${sucursal})`)
+  return filas.filter(t => t.Estado === "abierto" || t.Estado === "en_corte")
+    .sort((a, b) => String(b.AbrioHora).localeCompare(String(a.AbrioHora)))[0] ?? null
+}
+async function ultimoCerrado(sucursal) {
+  const id = await tablaCaja("turnos")
+  const filas = await nocoGet(id, `&where=(Sucursal,eq,${sucursal})~and(Estado,eq,cerrado)`)
+  return filas.sort((a, b) => String(b.CerroHora).localeCompare(String(a.CerroHora)))[0] ?? null
+}
+async function gastosEntre(sucursal, desde, hasta = null) {
+  const id = await tablaCaja("gastos")
+  const filas = await nocoGet(id, `&where=(Sucursal,eq,${sucursal})`)
+  const d = desde ? new Date(desde).getTime() : 0
+  const h = hasta ? new Date(hasta).getTime() : Infinity
+  return filas.filter(g => { const t = new Date(g.Hora).getTime(); return t >= d && t < h })
+    .sort((a, b) => String(a.Hora).localeCompare(String(b.Hora)))
+}
+
+// Lo que debería haber en el cajón ahora: fondo + efectivo cobrado − gastos
+async function resumenTurno(sucursal, turno) {
+  const desde = turno?.AbrioHora ?? new Date(`${fechaNegocio()}T00:00:00${HAY_HUSOS ? "-06:00" : "Z"}`).toISOString()
+  const [cobrado, gastos] = await Promise.all([efectivoCobrado(sucursal, desde), gastosEntre(sucursal, desde)])
+  const vivos = gastos.filter(g => !g.Anulado)
+  const totalGastos = dinero(vivos.reduce((s, g) => s + (Number(g.Monto) || 0), 0))
+  const fondo = dinero(turno?.FondoInicial)
+  return {
+    desde, fondoInicial: fondo,
+    efectivoCobrado: cobrado.total, notasEfectivo: cobrado.notas,
+    totalGastos, gastos: gastos.map(gastoPublico),
+    efectivoEsperado: dinero(fondo + cobrado.total - totalGastos),
+  }
+}
+
+// Estado de la caja de una sucursal: turno en curso, resumen y lo que dejó
+// el último cierre (lo que verá la bienvenida del día). El esperado solo lo
+// ven gerencia y dirección; al cajero no se le muestra.
+app.get("/api/efectivo/turno", exigeNivel("cajero"), async (req, res) => {
+  const sucursal = sucursalDe(req)
+  if (!sucursal) return res.status(400).json({ error: "Falta la sucursal" })
+  try {
+    const [turno, anterior] = await Promise.all([turnoActual(sucursal), ultimoCerrado(sucursal)])
+    const resumen = await resumenTurno(sucursal, turno)
+    const veEsperado = !req.usuario || nivelDe(req.usuario.rol) >= NIVEL_ROL.gerente
+    if (!veEsperado) { delete resumen.efectivoCobrado; delete resumen.efectivoEsperado; delete resumen.notasEfectivo }
+    res.json({
+      sucursal, hoy: fechaNegocio(),
+      turno: turnoPublico(turno), resumen, veEsperado,
+      ultimoCierre: anterior ? { fecha: anterior.Fecha, hora: anterior.CerroHora, por: anterior.CerroPor, totalDejado: dinero(anterior.TotalDejado), tipo: anterior.TipoCierre } : null,
+    })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// Gastos: efectivo que sale del cajón. Se ligan al turno abierto si hay uno;
+// el corte los toma por sucursal y hora, así que también cuentan sin turno.
+app.get("/api/efectivo/gastos", exigeNivel("cajero"), async (req, res) => {
+  const sucursal = sucursalDe(req)
+  if (!sucursal) return res.status(400).json({ error: "Falta la sucursal" })
+  const fecha = String(req.query.fecha || fechaNegocio())
+  try {
+    const id = await tablaCaja("gastos")
+    const filas = await nocoGet(id, `&where=(Sucursal,eq,${sucursal})~and(Fecha,eq,${fecha})`)
+    res.json(filas.sort((a, b) => String(a.Hora).localeCompare(String(b.Hora))).map(gastoPublico))
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.post("/api/efectivo/gastos", exigeNivel("cajero"), exigeSucursal(), async (req, res) => {
+  const sucursal = sucursalDe(req)
+  const concepto = String(req.body?.concepto ?? "").replace(/\s+/g, " ").trim().slice(0, 60)
+  const detalle = String(req.body?.detalle ?? "").replace(/\s+/g, " ").trim().slice(0, 140)
+  const monto = dinero(req.body?.monto)
+  if (!sucursal) return res.status(400).json({ error: "Elige la sucursal" })
+  if (concepto.length < 2) return res.status(400).json({ error: "Escribe en qué se gastó" })
+  if (!(monto > 0)) return res.status(400).json({ error: "El monto tiene que ser mayor a 0" })
+  if (monto > 50000) return res.status(400).json({ error: "Ese monto parece un error; revísalo" })
+  try {
+    const id = await tablaCaja("gastos")
+    const turno = await turnoActual(sucursal)
+    const quien = quienEsCaja(req)
+    const fila = await nocoPost(id, {
+      TurnoId: turno?.Id ?? null, Sucursal: sucursal, Fecha: fechaNegocio(), Hora: new Date().toISOString(),
+      Concepto: concepto, Detalle: detalle, Monto: monto, Por: quien.nombre, PorEmail: quien.email, Anulado: false,
+    })
+    const [g] = await nocoGet(id, `&where=(Id,eq,${fila.Id})`)
+    res.json(gastoPublico(g ?? { Id: fila.Id, Sucursal: sucursal, Concepto: concepto, Detalle: detalle, Monto: monto, Por: quien.nombre }))
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// Anular (no borrar): gerencia, o quien lo registró el mismo día
+app.patch("/api/efectivo/gastos/:id/anular", exigeNivel("cajero"), async (req, res) => {
+  try {
+    const id = await tablaCaja("gastos")
+    const [g] = await nocoGet(id, `&where=(Id,eq,${parseInt(req.params.id, 10)})`)
+    if (!g) return res.status(404).json({ error: "No encontré ese gasto" })
+    const esGerencia = !req.usuario || nivelDe(req.usuario.rol) >= NIVEL_ROL.gerente
+    const esSuyo = req.usuario?.email && g.PorEmail === req.usuario.email && g.Fecha === fechaNegocio()
+    if (!esGerencia && !esSuyo) return res.status(403).json({ error: "Solo gerencia o quien lo registró (el mismo día) puede anularlo" })
+    await nocoPatch(id, { Id: g.Id, Anulado: true, AnuladoPor: quienEsCaja(req).nombre })
+    res.json({ ok: true })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
 // Imprimir folio ESC/POS
 app.post("/api/print/folio", async (req, res) => {
   const { folio, printerName: bodyPrinter } = req.body

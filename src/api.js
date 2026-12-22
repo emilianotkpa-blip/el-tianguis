@@ -169,3 +169,9 @@ export const editarEquipo    = (id, cambios) => apiFetch(`/api/equipo/${id}`, pa
 
 export const getPerfil          = ()  => apiFetch("/api/perfil")
 export const cambiarContrasena  = (b) => apiFetch("/api/perfil/contrasena", json(b))
+
+// ── Flujo de efectivo: turno de caja y gastos ──
+export const getTurnoCaja    = (sucursal) => apiFetch(`/api/efectivo/turno?sucursal=${encodeURIComponent(sucursal)}`)
+export const getGastosCaja   = (sucursal, fecha) => apiFetch(`/api/efectivo/gastos?sucursal=${encodeURIComponent(sucursal)}${fecha ? `&fecha=${fecha}` : ""}`)
+export const postGastoCaja   = (b) => apiFetch("/api/efectivo/gastos", json(b))
+export const anularGastoCaja = (id) => apiFetch(`/api/efectivo/gastos/${id}/anular`, patch({}))

@@ -4756,3 +4756,26 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .sacar-nube { color: var(--wine-700); display: flex; }
 .sacar-aviso { position: absolute; right: calc(100% + 6px); padding: 3px 10px; border-radius: 999px; background: var(--bg-elev); border: 1px solid var(--border); font-size: var(--fs-sm); font-weight: 600; color: var(--text-muted); white-space: nowrap; }
 .grupo-fila-saliendo { visibility: hidden; }
+
+/* Caja › Gastos */
+.gastos-caja { display: flex; flex-direction: column; gap: 16px; }
+.gastos-sub { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); margin-bottom: 8px; }
+.gastos-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+.gastos-chip { border: 1px solid var(--border); background: var(--bg-sunken); color: var(--text); border-radius: 999px; padding: 5px 12px; cursor: pointer; font-size: var(--fs-sm); }
+.gastos-chip.activo { background: var(--wine-700); border-color: var(--wine-700); color: #fff; }
+.gastos-campos { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; }
+.gastos-campos label { display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-xs); color: var(--text-muted); }
+.gastos-campos label input { width: 150px; }
+.gastos-campos .gastos-detalle { flex: 1; min-width: 200px; }
+.gastos-campos .gastos-detalle input { width: 100%; }
+.gastos-nota { margin: 6px 0 0; font-size: var(--fs-xs); }
+.gastos-esperado { background: var(--bg-sunken); border-radius: var(--radius-md); padding: 12px 14px; }
+.gastos-esperado-total { font-family: var(--font-mono); font-size: 24px; font-weight: 800; color: var(--wine-700); }
+.gastos-esperado-desglose { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: var(--fs-sm); color: var(--text-muted); margin-top: 4px; }
+.gastos-lista { display: flex; flex-direction: column; }
+.gastos-fila { display: grid; grid-template-columns: 70px 1fr auto 70px; gap: 10px; align-items: center; padding: 8px 0; border-top: 1px solid var(--border); font-size: var(--fs-sm); }
+.gastos-fila.anulado { opacity: .55; }
+.gastos-fila.anulado .gastos-monto { text-decoration: line-through; }
+.gastos-hora { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-xs); }
+.gastos-monto { font-family: var(--font-mono); font-weight: 700; }
+@media (max-width: 640px) { .gastos-fila { grid-template-columns: 56px 1fr auto; } .gastos-fila > :last-child { grid-column: 1 / -1; justify-self: end; } }
