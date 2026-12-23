@@ -3,6 +3,7 @@ import { createPortal } from "react-dom"
 import Icon from "../components/Icon"
 import { useRejillaTeclado } from "../teclado"
 import PresPicker from "../components/PresPicker"
+import ProductoLibre from "../components/ProductoLibre"
 import NotaImpresa from "../components/NotaImpresa"
 import { getCatalogo, postNota, cobrarNota, getPromos, actualizarPrecio, precioGrupo, getPerfil } from "../api"
 import PrecioEditable from "../components/PrecioEditable"
@@ -24,6 +25,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   const [cart, setCart]           = useState([])
   const [search, setSearch]       = useState("")
   const [presProducto, setPres]   = useState(null)
+  const [libreAbierto, setLibreAbierto] = useState(null)   // null | nombre inicial
   const [pagos, setPagos]         = useState([{ metodo: "Efectivo", monto: "" }])
   const [folioTerminal, setFolioTerminal] = useState("")
   const conIva = false   // el IVA ya no se cobra desde ventas
@@ -108,6 +110,36 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     })
   }
 
+  // Bolsas por monto: "vendí $20" → con el precio del kilo sale cuánto peso
+  // se descuenta. Va como un renglón de 1 con factor = gramos.
+  const precioKiloDe = (p) => {
+    if (!(p.tipo === "bolsas" || p.unidadBase === "gramo")) return 0
+    const kilo = (p.presentaciones || []).find(x => x.activo !== false && Number(x.factor) === 1000 && Number(x.precio) > 0)
+    return kilo ? Number(kilo.precio) : 0
+  }
+  const agregarMonto = (p, gramos, monto) => {
+    const kg = gramos >= 1000 ? `${(gramos / 1000).toFixed(3)} kg` : `${gramos} g`
+    const id = Date.now().toString(36)
+    setCart(c => [...c, {
+      key: `${p.sku}__monto_${id}`, sku: p.sku, name: p.name, presId: "monto", presLabel: kg,
+      precio: monto, factor: gramos, precioRef: null, nivel: "gramo", esMayoreo: false,
+      porMonto: true, facturable: p.facturable !== false, qty: 1,
+    }])
+  }
+
+  // Producto sin código: se cobra, no toca inventario y queda en Productos ›
+  // Pendientes (el sku no numérico le dice al servidor que no hay stock).
+  const agregarLibre = ({ nombre, precio, qty }) => {
+    const id = `L${Date.now().toString(36)}`
+    setCart(c => [...c, {
+      key: `libre__${id}`, sku: id, tipo: "libre", name: nombre,
+      presId: "libre", presLabel: "Sin código", precio, factor: 1,
+      precioRef: null, nivel: "pieza", facturable: true, esMayoreo: false, qty,
+    }])
+    setSearch("")
+    addToast({ kind: "ok", msg: `${nombre} agregado · queda pendiente de registrar` })
+  }
+
   const setQty = (key, q) =>
     setCart(c => q <= 0 ? c.filter(it => it.key !== key) : c.map(it => it.key === key ? { ...it, qty: q } : it))
 
@@ -117,6 +149,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   const llaveDe = (it) => it.presId === "pieza" ? "base" : it.presId
   const marcaDe = (it) => productos.find(p => p.sku === it.sku)?.preciosActualizados?.[llaveDe(it)] ?? null
   const precioBloqueado = (it) => {
+    if (it.porMonto) return true
     if (it.nivel !== "pieza") return false
     const prod = productos.find(p => p.sku === it.sku)
     const pres = prod?.presentaciones?.find(x => String(x.id) === String(it.presId).replace(/_may$/, ""))
@@ -128,6 +161,10 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     return { nombre: g, total: productos.filter(p => String(p.grupo ?? "").trim().toLowerCase() === g.toLowerCase()).length }
   }
   const guardarPrecio = async (it, nuevo, opciones = {}) => {
+    if (it.tipo === "libre") {   // no hay catálogo que actualizar: solo esta venta
+      setCart(c => c.map(x => x.key === it.key ? { ...x, precio: nuevo } : x))
+      return
+    }
     const prod = productos.find(p => p.sku === it.sku)
     if (!prod) return
     const presId  = it.presId === "pieza" ? null : String(it.presId).replace(/_may$/, "")
@@ -170,7 +207,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   const elegirProducto = (p) => {
     if ((p.stock?.[suc] ?? 0) <= 0) return addToast({ kind: "warn", msg: `Sin stock: ${p.name}` })
     const activas = (p.presentaciones || []).filter(x => x.activo !== false)
-    if (activas.length > 1) setPres(p)
+    if (activas.length > 1 || precioKiloDe(p) > 0) setPres(p)
     else { agregar(p, activas[0] ?? null); setSearch(""); searchRef.current?.focus() }
   }
 
@@ -218,7 +255,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     if (d < 0 || cuantos >= coincidentes.length) return false
     setCuantos(n => n + TANDA); return false
   }, [cuantos, coincidentes.length])
-  useRejillaTeclado({ ref: gridRef, selector: ".vr-tile", searchRef, activo: !presProducto && !cobrada, onPasarPagina: masProductos })
+  useRejillaTeclado({ ref: gridRef, selector: ".vr-tile", searchRef, activo: !presProducto && !cobrada && libreAbierto == null, onPasarPagina: masProductos })
 
   // ── Cobro ────────────────────────────────────────────
   const cobrar = async () => {
@@ -299,7 +336,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
       if (e.key === "Escape" && !cobrada) {
         // Desde el cobro, Esc regresa al buscador; sin nada en la nota, cierra.
         if (pagoRefs.current.includes(e.target) || e.target === folioRef.current) { e.preventDefault(); setFilaPago(-1); searchRef.current?.focus(); return }
-        if (presProducto || document.querySelector(".pq-fondo, .precio-editable input")) return
+        if (presProducto || libreAbierto != null || document.querySelector(".pq-fondo, .precio-editable input")) return
         if (!cart.length) return onClose()
         searchRef.current?.focus(); return
       }
@@ -307,7 +344,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
       const tag = e.target?.tagName
       if (tag === "TEXTAREA" || tag === "BUTTON") return
       if (e.target?.closest?.(".select-wrap") || document.querySelector(".select-menu")) return
-      if (presProducto) return
+      if (presProducto || libreAbierto != null) return
       // Solo mandan el buscador, los montos y el folio: el Enter del precio o
       // de la cantidad es de su propio campo.
       if (tag === "INPUT" && ![searchRef.current, folioRef.current, ...pagoRefs.current].includes(e.target)) return
@@ -391,6 +428,9 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                 onKeyDown={e => { if (e.key === "Enter") onEnterBusqueda() }}
               />
               <span className="vr-search-scan"><Icon name="barcode" size={15} /></span>
+              <button type="button" className="btn btn-default btn-sm vr-libre-btn" onClick={() => setLibreAbierto(search.trim())} title="Cobrar algo que no está en el catálogo">
+                <Icon name="plus" size={12} /> Sin código
+              </button>
             </div>
 
             <div className="vr-grid" ref={gridRef}>
@@ -413,7 +453,14 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                 })
               }
               {!cargando && cuantos < coincidentes.length && <div ref={finRef} className="vr-mas">Cargando más…</div>}
-              {!cargando && !coincidentes.length && <div className="muted" style={{ padding: 20 }}>No hay productos con «{search.trim()}».</div>}
+              {!cargando && !coincidentes.length && (
+                <div className="sin-resultados-libre" style={{ padding: 20 }}>
+                  <div className="muted">No hay productos con «{search.trim()}».</div>
+                  <button className="btn btn-wine btn-sm" onClick={() => setLibreAbierto(search.trim())}>
+                    <Icon name="plus" size={12} /> Agregarlo como producto sin código
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
@@ -428,8 +475,8 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                       <div className="vr-item-name">{it.name}</div>
                       <div className="vr-item-pres">
                         {it.presLabel} ·{" "}
-                        <PrecioEditable precio={it.precio} marca={marcaDe(it)} editable={editaPrecios && !precioBloqueado(it)}
-                          grupo={grupoDe(it)} onGuardar={(n, o) => guardarPrecio(it, n, o)} />
+                        <PrecioEditable precio={it.precio} marca={marcaDe(it)} editable={(editaPrecios && !precioBloqueado(it)) || it.tipo === "libre"}
+                          grupo={it.tipo === "libre" ? null : grupoDe(it)} onGuardar={(n, o) => guardarPrecio(it, n, o)} />
                       </div>
                     </div>
                     <div className="vr-item-acciones">
@@ -563,9 +610,20 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
           suc={suc}
           cart={cart}
           onSelect={(pres) => { agregar(presProducto, pres); setPres(null); setSearch(""); searchRef.current?.focus() }}
+          porMonto={precioKiloDe(presProducto) > 0 ? {
+            precioKilo: precioKiloDe(presProducto),
+            onAgregar: (g, m) => { agregarMonto(presProducto, g, m); setPres(null); setSearch(""); searchRef.current?.focus() },
+          } : null}
           onClose={() => { setPres(null); searchRef.current?.focus() }}
         />
       )}
+
+      <ProductoLibre
+        open={libreAbierto !== null}
+        nombreInicial={libreAbierto ?? ""}
+        onAgregar={agregarLibre}
+        onClose={() => { setLibreAbierto(null); searchRef.current?.focus() }}
+      />
     </div>
   )
 }

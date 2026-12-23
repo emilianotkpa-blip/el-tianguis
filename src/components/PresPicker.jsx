@@ -14,7 +14,14 @@ const cantidadDe = (producto, p) => {
 // ── Modal de selección de presentación ─────────────────
 // onAgregarPieza: solo llega con permiso de precios. Ofrece crear la venta por
 // pieza en lo que no la tiene; ya creada, su precio se cambia en Productos.
-export default function PresPicker({ producto, suc, onSelect, onClose, cart, onAgregarPieza }) {
+// porMonto (solo Venta rápida): { precioKilo, onAgregar(gramos, monto) }. Se escribe
+// cuánto dinero se vendió y sale el kilaje con el precio del kilo.
+export default function PresPicker({ producto, suc, onSelect, onClose, cart, onAgregarPieza, porMonto }) {
+  const [monto, setMonto] = useState("")
+  const montoRef = useRef(null)
+  const montoN = Math.round(parseFloat(String(monto).replace(",", ".")) * 100) / 100
+  const gramosMonto = porMonto && montoN > 0 ? Math.max(1, Math.round(montoN / porMonto.precioKilo * 1000)) : 0
+  const agregarMonto = () => { if (gramosMonto > 0) porMonto.onAgregar(gramosMonto, montoN) }
   const isBolsa = producto.tipo === "bolsas"
   const pres    = (producto.presentaciones || []).filter(p =>
     p.activo !== false && (isBolsa ? p.id !== "detalle" : p.id !== "kilo")
@@ -37,7 +44,8 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
   // Teclado: entra con la primera opción marcada, ↑ ↓ (o ← →) para moverse,
   // Enter elige, Esc cierra.
   const hojaRef = useRef(null)
-  useRejillaTeclado({ ref: hojaRef, selector: ".pres-op", activo: !piezaAbierta, alPrincipio: true })
+  useRejillaTeclado({ ref: hojaRef, selector: ".pres-op", activo: !piezaAbierta, alPrincipio: !porMonto })
+  useEffect(() => { if (porMonto) setTimeout(() => montoRef.current?.focus(), 40) }, [!!porMonto])
   useEffect(() => {
     const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); onClose() } }
     document.addEventListener("keydown", onKey)
@@ -66,6 +74,28 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
               ? <span>Stock base: <strong>{baseStock}</strong></span>
               : null}
         </div>
+
+        {porMonto && (
+          <div className="pres-monto">
+            <label htmlFor="pres-monto-in">¿Cuánto vendiste? <span className="muted">· kilo a {fmtMoney(porMonto.precioKilo)}</span></label>
+            <div className="pres-monto-fila">
+              <span className="pres-monto-signo">$</span>
+              <input id="pres-monto-in" ref={montoRef} type="number" step="0.5" min="0" inputMode="decimal"
+                value={monto} placeholder="20" onChange={e => setMonto(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); agregarMonto() }
+                  else if (e.key === "ArrowDown") { e.preventDefault(); hojaRef.current?.querySelector(".pres-op:not([aria-disabled])")?.focus() }
+                }} />
+              <div className="pres-monto-kg">
+                {gramosMonto > 0
+                  ? <><strong>{gramosMonto >= 1000 ? `${(gramosMonto / 1000).toFixed(3)} kg` : `${gramosMonto} g`}</strong><span>se descuentan del inventario</span></>
+                  : <span>Escribe el monto y sale el kilaje</span>}
+              </div>
+              <button className="btn btn-wine" disabled={!(gramosMonto > 0)} onClick={agregarMonto}>Agregar <kbd className="kbd">Enter</kbd></button>
+            </div>
+            <div className="pres-monto-o">o elige una presentación <kbd>↓</kbd></div>
+          </div>
+        )}
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
           {pres.map((p) => {
