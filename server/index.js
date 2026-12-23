@@ -3320,6 +3320,13 @@ function mezclarCorte(prev, body) {
       return [String(d), v === "" || v == null ? "" : Math.max(0, parseInt(v, 10) || 0)]
     }))
   }
+  // Opcional: desglose de los billetes que se lleva (el total sigue en "retirado")
+  if (body.billetesLlevados !== undefined) {
+    c.billetesLlevados = body.billetesLlevados ? Object.fromEntries(BILLETES.map(d => {
+      const v = body.billetesLlevados?.[d] ?? body.billetesLlevados?.[String(d)]
+      return [String(d), v === "" || v == null ? "" : Math.max(0, parseInt(v, 10) || 0)]
+    })) : null
+  }
   if (body.notas !== undefined) c.notas = String(body.notas ?? "").slice(0, 300)
   c.actualizado = new Date().toISOString()
   return c

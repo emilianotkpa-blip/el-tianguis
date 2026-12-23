@@ -30,6 +30,7 @@ export const aLocal = (corte) => ({
   quien: corte?.quien ?? "",
   retirado: str(corte?.retirado), monedasCaja: str(corte?.monedasCaja), monedasCajon: str(corte?.monedasCajon),
   billetes: Object.fromEntries(BILLETES.map(d => [d, str(corte?.billetes?.[d])])),
+  llevados: corte?.billetesLlevados ? Object.fromEntries(BILLETES.map(d => [d, str(corte.billetesLlevados[d])])) : null,
 })
 const aServidor = (c) => ({
   tipo: c.tipo, quien: c.quien,
@@ -37,7 +38,9 @@ const aServidor = (c) => ({
   monedasCaja: c.monedasCaja === "" ? "" : num(c.monedasCaja),
   monedasCajon: c.monedasCajon === "" ? "" : num(c.monedasCajon),
   billetes: Object.fromEntries(BILLETES.map(d => [d, c.billetes[d] === "" ? "" : parseInt(c.billetes[d], 10) || 0])),
+  billetesLlevados: c.llevados ? Object.fromEntries(BILLETES.map(d => [d, c.llevados[d] === "" ? "" : parseInt(c.llevados[d], 10) || 0])) : null,
 })
+const sumaBilletesDe = (b) => BILLETES.reduce((s, d) => s + d * (parseInt(b?.[d], 10) || 0), 0)
 const sumaLocal = (c) => BILLETES.reduce((s, d) => s + d * (parseInt(c.billetes[d], 10) || 0), 0)
 
 // Ticket de 58 mm del corte o del cierre
@@ -56,6 +59,7 @@ export function armarTicket({ sucursal, c, gastos, entro, recibe, esperado, dife
       ...(!cierre && recibe ? [{ l: "Recibe", v: recibe }] : []),
       { sep: true },
       { l: "Retirado (billetes)", v: num(c.retirado), fuerte: true },
+      ...(c.llevados ? filasBilletes(Object.fromEntries(BILLETES.map(d => [d, parseInt(c.llevados[d], 10) || 0]))) : []),
       { sep: true },
       { titulo: "Monedas" },
       { l: "En caja", v: monCaja },
@@ -131,6 +135,22 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
     timer.current = setTimeout(() => enviar(n), 500)
   }
   const cambiarBillete = (d, v) => cambiar("billetes", { ...cRef.current.billetes, [d]: v })
+  // Avanzado: los billetes que se lleva, por denominación. El total va solo a "retirado".
+  const cambiarVarios = (campos) => {
+    const n = { ...cRef.current, ...campos }
+    cRef.current = n; setC(n); setErr("")
+    setGuardado("guardando"); pendiente.current = n
+    clearTimeout(timer.current)
+    timer.current = setTimeout(() => enviar(n), 500)
+  }
+  const cambiarLlevado = (d, v) => {
+    const llevados = { ...(cRef.current.llevados ?? {}), [d]: v }
+    const todosVacios = BILLETES.every(x => (llevados[x] ?? "") === "")
+    cambiarVarios({ llevados, retirado: todosVacios ? "" : String(sumaBilletesDe(llevados)) })
+  }
+  const desglosar = (si) => cambiarVarios(si
+    ? { llevados: Object.fromEntries(BILLETES.map(d => [d, ""])), retirado: "" }
+    : { llevados: null })
   const vaciar = async () => { clearTimeout(timer.current); if (pendiente.current) await enviar(pendiente.current) }
   useEffect(() => () => { clearTimeout(timer.current); if (pendiente.current) enviar(pendiente.current) }, [])  // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -263,7 +283,38 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
               ariaLabel={`Quién hace el ${c.tipo === "cierre" ? "cierre" : "corte"}`} />
           </div>
 
-          <Dinero etiqueta="Billetes que te llevas (corte)" valor={c.retirado} onCambio={v => cambiar("retirado", v)} grande />
+          {c.llevados ? (
+            <div className="ct-seccion ct-llevados">
+              <div className="ct-sec-titulo"><span>Billetes que te llevas</span><strong>{fmtMoney(num(c.retirado))}</strong></div>
+              <div className="ct-ayuda">
+                Cuenta cuántos de cada uno; el total se calcula solo.{" "}
+                <button type="button" className="ct-link" onClick={() => desglosar(false)}>Escribir solo el total</button>
+              </div>
+              <div className="ct-billetes">
+                {BILLETES.map(d => {
+                  const v = c.llevados[d] ?? ""; const n = parseInt(v, 10) || 0
+                  return (
+                    <div key={d} className={"ct-billete" + (v === "" ? " ct-vacio" : "")}>
+                      <span className="ct-den">${d.toLocaleString("es-MX")}</span>
+                      <div className="ct-stepper">
+                        <button type="button" onClick={() => cambiarLlevado(d, String(Math.max(0, n - 1)))} disabled={v === "" || n <= 0} aria-label={`Quitar un billete de ${d} que te llevas`}>−</button>
+                        <input inputMode="numeric" value={v} placeholder="—" onChange={e => cambiarLlevado(d, e.target.value.replace(/\D/g, ""))} aria-label={`Billetes de ${d} que te llevas`} />
+                        <button type="button" onClick={() => cambiarLlevado(d, String(n + 1))} aria-label={`Agregar un billete de ${d} que te llevas`}>+</button>
+                      </div>
+                      <span className="ct-sub">{v === "" ? "—" : fmtMoney(n * d)}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            </div>
+          ) : (
+            <>
+              <Dinero etiqueta="Billetes que te llevas (corte)" valor={c.retirado} onCambio={v => cambiar("retirado", v)} grande />
+              <button type="button" className="ct-link ct-avanzado" onClick={() => desglosar(true)}>
+                <Icon name="plus" size={11} /> Avanzado: contar por billete ($1,000, $500, $200…)
+              </button>
+            </>
+          )}
 
           <div className="ct-seccion">
             <div className="ct-sec-titulo"><span>Monedas</span><strong>{fmtMoney(totales.monedas)}</strong></div>

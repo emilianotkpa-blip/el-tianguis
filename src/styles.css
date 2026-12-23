@@ -5370,3 +5370,8 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .pres-monto-kg { flex: 1; min-width: 120px; display: flex; flex-direction: column; font-size: 11px; color: var(--text-muted); }
 .pres-monto-kg strong { font-family: var(--font-mono); font-size: 17px; color: var(--text); }
 .pres-monto-o { margin-top: 8px; font-size: 11px; color: var(--text-muted); }
+
+/* Corte: desglose avanzado de los billetes que se lleva */
+.ct-link { background: none; border: 0; padding: 0; color: var(--wine-700); font-weight: 600; font-size: 12px; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.ct-avanzado { display: inline-flex; align-items: center; gap: 4px; margin: -4px 0 10px; text-decoration: none; }
+.ct-avanzado:hover { text-decoration: underline; }
