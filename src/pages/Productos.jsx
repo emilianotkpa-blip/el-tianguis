@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import Icon from "../components/Icon"
 import Modal from "../components/Modal"
-import { getCatalogo, patchProducto, postProducto, getNextCodigo, deleteProducto, subirImagenProducto, getProductosPendientes, resolverPendiente } from "../api"
+import { getCatalogo, patchProducto, postProducto, getNextCodigo, deleteProducto, subirImagenProducto, getProductosPendientes, resolverPendiente, asignarCodigo } from "../api"
 import { fmtMoney, fmtNum, fmtBase, exportCSV, tipoLabel } from "../utils"
 import { TIPOS_CONFIG, TIPOS_LISTA, SUCURSALES } from "../data"
 import { TableSkeleton } from "../components/Skeleton"
@@ -158,8 +158,55 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
 
   // Solo gerencia y dirección la ven: el servidor responde 403 a los demás y
   // entonces simplemente no aparece la sección.
-  const cargarPendientes = () => getProductosPendientes().then(setPendientes).catch(() => setPendientes([]))
-  useEffect(() => { cargarPendientes() }, [])
+  const cargarPendientes = () => getProductosPendientes().then(l => { setPendientes(l); return l }).catch(() => { setPendientes([]); return [] })
+  const pendRef = useRef(null)
+  // Desde la campanita: se abre la lista y el pendiente elegido, listo para
+  // darlo de alta. Sirve también si Productos ya estaba abierto.
+  useEffect(() => {
+    const abrir = async () => {
+      const clave = sessionStorage.getItem("elt_ir_pendiente")
+      const lista = await cargarPendientes()
+      if (!clave) return
+      sessionStorage.removeItem("elt_ir_pendiente")
+      setVerPendientes(true)
+      setTimeout(() => pendRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 100)
+      const p = lista.find(x => x.clave === clave)
+      if (p) setVinculando({ pend: p, busca: "", prod: null, codigo: "" })
+    }
+    abrir()
+    window.addEventListener("elt-ir-pendiente", abrir)
+    return () => window.removeEventListener("elt-ir-pendiente", abrir)
+  }, [])
+  const verListaPendientes = () => {
+    setVerPendientes(true)
+    setTimeout(() => pendRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }), 50)
+  }
+
+  // Un pendiente que en realidad ya existe en el catálogo: se liga a ese
+  // producto (las ventas quedan registradas a su código) y, si se escanea,
+  // se le guarda el código de barras.
+  const [vinculando, setVinculando] = useState(null)   // { pend, busca, prod, codigo, guardando }
+  const candidatosVinculo = useMemo(() => {
+    if (!vinculando) return []
+    const q = vinculando.busca || vinculando.pend.nombre
+    return productos.filter(p => coincide(q, p.name, p.sku)).slice(0, 8)
+  }, [vinculando, productos])
+  const guardarVinculo = async () => {
+    const v = vinculando
+    if (!v?.prod) return addToast({ kind: "err", msg: "Elige a qué producto corresponde" })
+    setVinculando({ ...v, guardando: true })
+    try {
+      const codigo = v.codigo.trim()
+      if (codigo) await asignarCodigo(v.prod._id, { codigo })
+      await resolverPendiente({ clave: v.pend.clave, sku: v.prod.sku })
+      addToast({ kind: "ok", msg: `"${v.pend.nombre}" quedó como ${v.prod.name}${codigo ? ` con código ${codigo}` : ""}` })
+      setVinculando(null)
+      cargarPendientes(); recargarCatalogo?.()
+    } catch (err) {
+      addToast({ kind: "err", msg: err.message })
+      setVinculando({ ...v, guardando: false })
+    }
+  }
 
   const registrarPendiente = async (pend) => {
     registrandoRef.current = pend
@@ -446,6 +493,10 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
         </div>
         <div className="page-actions">
           <button className="btn btn-default btn-sm" onClick={cargar}><Icon name="refresh" size={13} /> Actualizar</button>
+          <button className={`btn btn-sm ${pendientes.length ? "btn-pendientes" : "btn-default"}`} onClick={verListaPendientes}
+            title="Productos vendidos sin código que falta dar de alta">
+            <Icon name="alert" size={13} /> Pendientes{pendientes.length ? ` (${pendientes.length})` : ""}
+          </button>
           <button className="btn btn-default btn-sm" onClick={() => exportCSV(filtered.map((p) => ({
             Codigo: p.sku, Nombre: p.name, Tipo: p.tipo,
             Facturable: p.facturable ? "Sí" : "No", Costo: p.costo,
@@ -463,7 +514,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
       {verGrupos && <GruposPanel productos={productos} addToast={addToast} onCambio={recargarCatalogo} onEditar={openEdit} />}
 
       {pendientes.length > 0 && (
-        <div className="card pendientes-registro" style={{ marginBottom: 16 }}>
+        <div className="card pendientes-registro" ref={pendRef} style={{ marginBottom: 16, scrollMarginTop: 70 }}>
           <div className="card-body">
             <button className="pend-titulo" onClick={() => setVerPendientes(v => !v)} aria-expanded={verPendientes}>
               <Icon name="alert" size={15} />
@@ -488,7 +539,8 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
                       <td data-label="Último precio" className="num">{fmtMoney(p.ultimoPrecio)}</td>
                       <td data-label="Última venta" className="muted" title={p.folios.join(", ")}>{p.ultimaFecha?.slice(0, 10)} · {p.folios[p.folios.length - 1]}</td>
                       <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                        <button className="btn btn-wine btn-sm" onClick={() => registrarPendiente(p)}><Icon name="plus" size={12} /> Registrar</button>
+                        <button className="btn btn-wine btn-sm" onClick={() => registrarPendiente(p)} title="Darlo de alta como producto nuevo, con su código"><Icon name="plus" size={12} /> Registrar nuevo</button>
+                        <button className="btn btn-default btn-sm" onClick={() => setVinculando({ pend: p, busca: "", prod: null, codigo: "" })} title="Ya está en el catálogo: ligarlo y ponerle su código de barras"><Icon name="barcode" size={12} /> Ya existe</button>
                         <button className="btn btn-ghost btn-sm" onClick={() => descartarPendiente(p)} title="Fue algo de una sola vez: quitar de la lista">Descartar</button>
                       </td>
                     </tr>
@@ -499,6 +551,51 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
           </div>
         </div>
       )}
+
+      <Modal
+        open={!!vinculando}
+        onClose={() => !vinculando?.guardando && setVinculando(null)}
+        title={vinculando ? `¿Qué producto es «${vinculando.pend.nombre}»?` : ""}
+        footer={<>
+          <button className="btn btn-default" onClick={() => setVinculando(null)} disabled={vinculando?.guardando}>Cancelar</button>
+          <button className="btn btn-default" onClick={() => { const p = vinculando.pend; setVinculando(null); registrarPendiente(p) }} disabled={vinculando?.guardando}>
+            <Icon name="plus" size={13} /> No existe, registrarlo nuevo
+          </button>
+          <button className="btn btn-wine" onClick={guardarVinculo} disabled={!vinculando?.prod || vinculando?.guardando}>
+            <Icon name="check" size={13} /> {vinculando?.guardando ? "Guardando…" : "Guardar"}
+          </button>
+        </>}
+      >
+        {vinculando && (
+          <div className="vinculo">
+            <p className="muted" style={{ margin: "0 0 10px", fontSize: 13 }}>
+              Vendido {vinculando.pend.veces} {vinculando.pend.veces === 1 ? "vez" : "veces"} sin código, último a {fmtMoney(vinculando.pend.ultimoPrecio)}. Si ya está en el catálogo, elígelo y escanea su código de barras.
+            </p>
+            <div className="search-input vinculo-busca" style={{ marginBottom: 8 }}>
+              <Icon name="search" size={14} className="icon" />
+              <input autoFocus placeholder={vinculando.pend.nombre} value={vinculando.busca}
+                onChange={e => setVinculando({ ...vinculando, busca: e.target.value })} />
+            </div>
+            <div className="vinculo-lista">
+              {candidatosVinculo.map(p => (
+                <button key={p._id} className={"vinculo-op" + (vinculando.prod?._id === p._id ? " on" : "")}
+                  onClick={() => setVinculando({ ...vinculando, prod: p })}>
+                  <span className="mono">{String(p.sku).padStart(4, "0")}</span>
+                  <span style={{ flex: 1 }}>{p.name}</span>
+                  <span className="muted">{p.codigoBarras ? `código ${p.codigoBarras}` : "sin código de barras"}</span>
+                </button>
+              ))}
+              {candidatosVinculo.length === 0 && <div className="muted" style={{ padding: 10, fontSize: 13 }}>Nada parecido. Escribe otro nombre o regístralo nuevo.</div>}
+            </div>
+            <div className="form-row" style={{ marginTop: 12 }}>
+              <label>Código de barras (escanéalo o escríbelo; opcional)</label>
+              <input value={vinculando.codigo} onChange={e => setVinculando({ ...vinculando, codigo: e.target.value })}
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); guardarVinculo() } }}
+                placeholder={vinculando.prod?.codigoBarras ? `ya tiene ${vinculando.prod.codigoBarras}` : "750…"} />
+            </div>
+          </div>
+        )}
+      </Modal>
 
       <div className="card">
         <div className="card-body" style={{ paddingBottom: 0 }}>

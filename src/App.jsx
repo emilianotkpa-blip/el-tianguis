@@ -28,7 +28,7 @@ import CortePanel from "./components/CortePanel"
 import { guardarRefresh } from "./huella"
 import logoUrl from "./assets/logo.jpeg"
 import LogoAnimado from "./components/LogoAnimado"
-import { HOJAS, hojaGuardada, aplicarHoja, descargarAccesoCaja } from "./impresion"
+import { HOJAS, hojaGuardada, aplicarHoja, descargarAccesoCaja, ANCHOS_ROLLO, anchoRollo, aplicarAnchoRollo } from "./impresion"
 import { puedeVer, esAdmin, puedeElegirSucursal, entraSinElegirSucursal, puedeCambiarSucursal, sucursalParaOperar, TODAS, esTodas } from "../shared/roles"
 import ElegirSucursal from "./components/ElegirSucursal"
 import { coincide } from "./buscar"
@@ -281,6 +281,14 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
   const [verComoAbierto, setVerComoAbierto] = useState(false)
 
   const navTo = (p) => { setPage(p); sessionStorage.setItem("elt_page", p); setMenuAbierto(false) }
+  // Una alerta con destino: abre la pantalla y le dice qué mostrar (por
+  // ahora, un producto vendido sin código para darlo de alta).
+  const irAAlerta = (ir) => {
+    setNotifOpen(false)
+    if (ir.pendiente) sessionStorage.setItem("elt_ir_pendiente", ir.pendiente)
+    navTo(ir.page)
+    setTimeout(() => window.dispatchEvent(new Event("elt-ir-pendiente")), 50)
+  }
 
   // ── Caja del día ──────────────────────────────────────
   // Quien tiene acceso a caja y ya está en una sucursal concreta ve la
@@ -338,6 +346,10 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
   const [headerScrolled, setHeaderScrolled] = useState(false)
   // En tablet y móvil la barra lateral se esconde y entra deslizando
   const [menuAbierto, setMenuAbierto] = useState(false)
+  // En escritorio la barra se puede esconder para ganar espacio; entonces
+  // se abre con el botón de menú, encima de la pantalla, como en tablet.
+  const [barraOculta, setBarraOculta] = useState(() => localStorage.getItem("elt_barra_oculta") === "1")
+  const cambiarBarra = (oculta) => { setBarraOculta(oculta); setMenuAbierto(false); localStorage.setItem("elt_barra_oculta", oculta ? "1" : "0") }
 
   useLayoutEffect(() => {
     const el = navRef.current?.querySelector(".sidebar-item.active")
@@ -472,11 +484,15 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
 
   return (
     <ComparadorProvider>
-    <div className={"app" + (menuAbierto ? " menu-abierto" : "") + (corteVivo && conCaja && !corteMin ? " con-corte" : "")}>
+    <div className={"app" + (menuAbierto ? " menu-abierto" : "") + (barraOculta ? " barra-oculta" : "") + (corteVivo && conCaja && !corteMin ? " con-corte" : "")}>
       <aside className="app-sidebar">
         <div className="sidebar-brand">
           <img src={logoUrl} alt="El Tianguis" className="sidebar-logo-img" />
           <div className="name">El <span className="gold">Tianguis</span></div>
+          <button className="barra-toggle" onClick={() => cambiarBarra(!barraOculta)}
+            title={barraOculta ? "Dejar la barra fija" : "Esconder la barra"} aria-label={barraOculta ? "Dejar la barra fija" : "Esconder la barra"}>
+            <Icon name={barraOculta ? "chevronRight" : "chevronLeft"} size={14} />
+          </button>
         </div>
 
         {/* Quien no puede elegir sucursal igual necesita saber en cuál está
@@ -649,7 +665,10 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
                   {alertas.length === 0
                     ? <div style={{ padding: 16, textAlign: "center", color: "var(--text-muted)", fontSize: 13 }}>Sin alertas activas</div>
                     : alertas.map((n, i) => (
-                      <div key={i} className={"notif-item " + n.type}>
+                      <div key={i} className={"notif-item " + n.type + (n.ir ? " con-enlace" : "")}
+                        role={n.ir ? "button" : undefined} tabIndex={n.ir ? 0 : undefined}
+                        onClick={n.ir ? () => irAAlerta(n.ir) : undefined}
+                        onKeyDown={n.ir ? (e) => { if (e.key === "Enter") irAAlerta(n.ir) } : undefined}>
                         <div className="icon-wrap">
                           <Icon name={n.type === "err" || n.type === "warn" ? "alert" : n.type === "ok" ? "check" : "info"} size={14} />
                         </div>
@@ -801,6 +820,7 @@ function InstallBanner({ installPrompt, installed, onInstall }) {
 
 function SettingsModal({ onClose, addToast }) {
   const [hoja, setHoja]             = useState(hojaGuardada)
+  const [ancho, setAncho]           = useState(anchoRollo)
   const [printers, setPrinters]     = useState([])
   const [motivo, setMotivo]         = useState(null)
   const [loading, setLoading]       = useState(true)
@@ -879,6 +899,25 @@ function SettingsModal({ onClose, addToast }) {
             </label>
           ))}
         </div>
+
+        {hoja === "rollo" && (
+          <>
+            <div style={{ marginBottom: 8, fontSize: 13, fontWeight: 600, color: "var(--text-muted)" }}>
+              ANCHO QUE IMPRIME EL ROLLO
+            </div>
+            <p style={{ margin: "0 0 10px", fontSize: 12, color: "var(--text-muted)", lineHeight: 1.5 }}>
+              Si la nota sale angosta y sobra papel a los lados, sube el ancho. Si se corta el texto de la derecha, bájalo.
+            </p>
+            <div className="ancho-rollo" role="radiogroup" aria-label="Ancho del rollo">
+              {ANCHOS_ROLLO.map(mm => (
+                <button key={mm} role="radio" aria-checked={ancho === mm} className={ancho === mm ? "on" : ""}
+                  onClick={() => { setAncho(aplicarAnchoRollo(mm)); addToast({ kind: "ok", msg: `Las notas se imprimirán a ${mm} mm` }) }}>
+                  {mm} mm{mm === 48 ? " · normal" : ""}
+                </button>
+              ))}
+            </div>
+          </>
+        )}
 
         <div style={{ marginBottom: 8, fontSize: 13, fontWeight: 600, color: "var(--text-muted)" }}>
           IMPRESORA DE TICKETS

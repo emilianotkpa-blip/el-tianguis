@@ -1213,6 +1213,17 @@ app.get("/api/alertas", async (req, res) => {
         else if (max > 0 && v > max) alertas.push({ type: "info", title: `Exceso: ${nombre} (${suc}) — ${v} > máx ${max}`, time: "Stock" })
       })
     })
+    // Vendidos sin código: van primero, cada uno lleva a darlo de alta.
+    // Solo para quien puede registrarlos (gerencia para arriba).
+    if (!req.usuario || nivelDe(req.usuario.rol) >= NIVEL_ROL.gerente) {
+      try {
+        const pend = await pendientesLibres()
+        alertas.unshift(...pend.slice(0, 8).map(p => ({
+          type: "warn", title: `Sin código: ${p.nombre} — vendido ${p.veces} ${p.veces === 1 ? "vez" : "veces"}, dale de alta`,
+          time: "Productos › Pendientes", ir: { page: "productos", pendiente: p.clave },
+        })))
+      } catch {}
+    }
     pedCli.forEach((p) => {
       if (p.Estado === "preparando") alertas.push({ type: "info", title: `Pedido ${p.Folio} — ${p.Cliente} en preparación`, time: p.Fecha ?? "" })
     })
@@ -1717,17 +1728,20 @@ app.post("/api/grupos/medida", exigeNivel("gerente"), async (req, res) => {
 const claveLibre = (nombre) => String(nombre ?? "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, " ").trim()
 const itemsDe = (n) => { try { return JSON.parse(n.Items_JSON || "[]") } catch { return [] } }
 
+// Línea de producto sin código. Las notas viejas llegaron sin "tipo" (Ventas
+// no lo mandaba), pero sí con presId "libre": se reconocen por las dos.
+const esLibre = (it) => it?.tipo === "libre" || it?.presId === "libre"
+
 async function notasConLibres() {
   const notas = await nocoGet(T.ventas, "&fields=Id,Folio,Fecha,EstadoNota,Sucursal,Vendedor,Items_JSON")
-  return notas.filter(n => ["en_caja", "pagada"].includes(n.EstadoNota) && itemsDe(n).some(it => it?.tipo === "libre"))
+  return notas.filter(n => ["en_caja", "pagada"].includes(n.EstadoNota) && itemsDe(n).some(esLibre))
 }
 
-app.get("/api/productos-pendientes", exigeNivel("gerente"), async (req, res) => {
-  try {
+async function pendientesLibres() {
     const grupos = new Map()
     for (const n of await notasConLibres()) {
       for (const it of itemsDe(n)) {
-        if (it?.tipo !== "libre" || it.registrado) continue
+        if (!esLibre(it) || it.registrado) continue
         const clave = claveLibre(it.name)
         if (!clave) continue
         const g = grupos.get(clave) ?? { clave, nombre: String(it.name).trim(), veces: 0, cantidad: 0, ultimoPrecio: 0, ultimaFecha: "", folios: [], sucursales: [] }
@@ -1739,8 +1753,12 @@ app.get("/api/productos-pendientes", exigeNivel("gerente"), async (req, res) => 
         grupos.set(clave, g)
       }
     }
-    res.json([...grupos.values()].sort((a, b) => b.veces - a.veces || a.nombre.localeCompare(b.nombre)))
-  } catch (err) { res.status(500).json({ error: err.message }) }
+    return [...grupos.values()].sort((a, b) => b.veces - a.veces || a.nombre.localeCompare(b.nombre))
+}
+
+app.get("/api/productos-pendientes", exigeNivel("gerente"), async (req, res) => {
+  try { res.json(await pendientesLibres()) }
+  catch (err) { res.status(500).json({ error: err.message }) }
 })
 
 // Cerrar un pendiente: ya se registró (sku) o no vale la pena (descartar).
@@ -1757,7 +1775,7 @@ app.post("/api/productos-pendientes/resolver", exigeNivel("gerente"), async (req
     for (const n of await notasConLibres()) {
       let cambio = false
       const items = itemsDe(n).map(it => {
-        if (it?.tipo !== "libre" || it.registrado || claveLibre(it.name) !== clave) return it
+        if (!esLibre(it) || it.registrado || claveLibre(it.name) !== clave) return it
         cambio = true
         return { ...it, registrado: descartar ? "descartado" : String(sku).padStart(4, "0") }
       })
@@ -1845,7 +1863,7 @@ app.post("/api/ventas", exigeSucursal(), async (req, res) => {
     })
     const campo = sucursal === "centro" ? "Centro" : sucursal === "repostero" ? "Repostero" : "Bodega"
     for (const item of items) {
-      if (item?.tipo === "libre" || item?.tipo === "descuento") continue
+      if (esLibre(item) || item?.tipo === "descuento") continue
       await descontarNiveles({ ...item, sku: item.sku }, campo)
     }
     res.json({ ok: true })
@@ -2700,7 +2718,7 @@ app.get("/api/stock-comprometido", async (req, res) => {
       let items = []
       try { items = JSON.parse(n.Items_JSON || "[]") } catch {}
       for (const it of items) {
-        if (!it || it.tipo === "descuento" || it.tipo === "libre" || !it.sku) continue
+        if (!it || it.tipo === "descuento" || esLibre(it) || !it.sku) continue
         // Mismo factor que usa descontarNiveles() al cobrar, para que lo
         // apartado y lo que se descuenta estén en la misma unidad.
         const base = (Number(it.qty) || 0) * (Number(it.factor ?? it.piezasPorUnidad) || 1)
@@ -2916,7 +2934,7 @@ app.patch("/api/caja/:id/cobrar", exigeSucursal(), async (req, res) => {
     // Las líneas de descuento viajan en el mismo array pero no son productos.
     // Las líneas de producto sin código ("libre") se cobran, pero no son del
     // catálogo: no tienen inventario que revisar ni descontar.
-    const productos = items.filter(i => i && i.tipo !== "descuento" && i.tipo !== "libre")
+    const productos = items.filter(i => i && i.tipo !== "descuento" && !esLibre(i))
 
     // Se revisa antes de descontar nada. Si no alcanza se devuelve qué falta,
     // para que en caja se decida: no siempre el sistema tiene la razón contra

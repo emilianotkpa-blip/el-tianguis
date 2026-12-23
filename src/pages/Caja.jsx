@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react"
+import { useRejillaTeclado } from "../teclado"
 import { createPortal } from "react-dom"
 import Icon from "../components/Icon"
 import { TableSkeleton } from "../components/Skeleton"
@@ -49,6 +50,12 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
   // pantalla con el cursor adentro: sin soltarlo, el Enter de "Continuar"
   // se lo quedaba ese campo y el cobro no avanzaba con teclado.
   useEffect(() => { document.activeElement?.blur?.() }, [])
+  // En "Revisar nota" el foco queda en Continuar: Enter avanza aunque algo
+  // de la pantalla de atrás se haya quedado con el cursor.
+  const continuarRef = useRef(null)
+  // La tecla que abrió el cobro (Enter en la cola o en la nota encontrada)
+  // no cuenta: sin esto saltaba "Revisar nota" sin que el cajero la viera.
+  const abiertoEn = useRef(Date.now())
   const [pagos, setPagos] = useState(() => {
     try {
       const ps = JSON.parse(nota.Pagos_JSON || "[]")
@@ -174,6 +181,7 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
   useEffect(() => {
     const onKey = (e) => {
       if (faltantes) return
+      if (Date.now() - abiertoEn.current < 300) return
       // Esc regresa un paso (en el primero, vuelve a la cola; la nota no se toca).
       if (e.key === "Escape" && !document.querySelector(".select-menu")) {
         if (step === 3) return
@@ -205,6 +213,11 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
     document.addEventListener("keydown", onKey)
     return () => document.removeEventListener("keydown", onKey)
   })
+  useEffect(() => {
+    if (step !== 0 || faltantes) return
+    const t = setTimeout(() => continuarRef.current?.focus(), 80)
+    return () => clearTimeout(t)
+  }, [step, faltantes])
   // Al llegar a la forma de pago, el cursor queda en el monto y seleccionado:
   // se teclea lo que dio el cliente y Enter.
   // select() sola no pone el cursor (Edge/Chrome no enfocan con select): hay
@@ -293,8 +306,8 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
               </div>
               <div style={{ display: "flex", gap: 10, marginTop: 16, justifyContent: "space-between" }}>
                 <button className="btn btn-ghost" style={{ color: "var(--err)" }} onClick={onCancelar}>Cancelar</button>
-                <button className="btn btn-wine" onClick={() => setStep(1)}>
-                  Continuar <Icon name="chevronRight" size={13} />
+                <button className="btn btn-wine" ref={continuarRef} onClick={() => setStep(1)}>
+                  Continuar <Icon name="chevronRight" size={13} /> <kbd className="kbd">Enter</kbd>
                 </button>
               </div>
             </div>
@@ -548,6 +561,19 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
     const timer = setInterval(cargarCola, 20000)
     return () => clearInterval(timer)
   }, [cargarCola])
+
+  // Cola con teclado: ↓ desde el buscador baja a las notas, ↑ ↓ se mueven,
+  // Enter abre la nota al lado y otro Enter sobre la misma la cobra.
+  const colaRef = useRef(null)
+  useRejillaTeclado({ ref: colaRef, selector: ".cola-fila", searchRef: folioRef, activo: vista === "cola" && !wizardNota && !previewNota && !editando })
+  const teclaFila = (e, n) => {
+    if (e.key !== "Enter" || e.repeat) return
+    e.preventDefault()
+    // Que este Enter no le llegue también al cobro que se abre con él
+    e.stopPropagation()
+    if (selected?.Id === n.Id) { if (!sinSucursal) setWizardNota(n) }
+    else abrirNota(n)
+  }
 
   const abrirNota = (nota) => {
     setSelected(nota)
@@ -927,7 +953,7 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
         {vista === "cola" && (
           <div style={{ display: "grid", gridTemplateColumns: selected ? "1fr 440px" : "1fr", gap: 16 }}>
             {/* Cola de notas */}
-            <div className="card">
+            <div className="card" ref={colaRef}>
               <div className="card-body flush">
                 {loading
                   ? <div style={{ textAlign: "center", padding: 48, color: "var(--text-muted)" }}>Cargando…</div>
@@ -944,7 +970,7 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
                           {notas.map(n => {
                             const its = getItems(n)
                             return (
-                              <tr key={n.Id} className={selected?.Id === n.Id ? "selected" : ""} style={{ cursor: "pointer" }} onClick={() => abrirNota(n)}>
+                              <tr key={n.Id} tabIndex={0} className={"cola-fila" + (selected?.Id === n.Id ? " selected" : "")} style={{ cursor: "pointer" }} onClick={() => abrirNota(n)} onKeyDown={e => teclaFila(e, n)}>
                                 {/* En el teléfono la tarjeta la encabeza el CLIENTE, que es
                                     como se reconoce una nota, y lleva su sucursal: dirección
                                     ve las tres mezcladas y si no, no sabe de dónde es cuál. */}

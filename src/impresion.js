@@ -9,17 +9,33 @@ export const HOJAS = {
     // auto de alto: el rollo corta donde termina el contenido
     // Un rollo de 58 mm imprime 48 mm. Con más ancho, Windows encoge la
     // página para que quepa y la letra sale chica y borrosa.
-    pagina: "@page { size: 58mm auto; margin: 0 5mm 6mm; }",
+    // El tamaño de página debe ser el ancho que la impresora DE VERDAD
+    // imprime: con 58 mm, Windows encogía la nota a 48/58 y salía de 40 mm.
+    pagina: (ancho) => `@page { size: ${ancho}mm auto; margin: 0 0 6mm; }`,
   },
   carta: {
     valor: "carta",
     nombre: "Hoja normal (carta)",
     detalle: "Las dos copias lado a lado en la misma hoja",
-    pagina: "@page { size: letter; margin: 8mm; }",
+    pagina: () => "@page { size: letter; margin: 8mm; }",
   },
 }
 
 const LLAVE = "elt_hoja"
+const LLAVE_ANCHO = "elt_rollo_ancho"
+
+// Ancho que imprime el rollo, en mm. 48 es lo normal en rollo de 58 mm;
+// hay impresoras que llegan a 52 o 54.
+export const ANCHOS_ROLLO = [48, 50, 52, 54]
+export const anchoRollo = () => {
+  const v = Number(localStorage.getItem(LLAVE_ANCHO))
+  return ANCHOS_ROLLO.includes(v) ? v : 48
+}
+export function aplicarAnchoRollo(mm) {
+  localStorage.setItem(LLAVE_ANCHO, String(ANCHOS_ROLLO.includes(mm) ? mm : 48))
+  aplicarHoja(hojaGuardada())
+  return anchoRollo()
+}
 
 export const hojaGuardada = () => {
   const v = localStorage.getItem(LLAVE)

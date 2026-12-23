@@ -233,6 +233,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     try {
       const items = cart.map(it => ({
         sku: it.sku, name: it.name, nombre: it.name,
+        ...(it.tipo ? { tipo: it.tipo } : {}),
         presId: it.presId, presLabel: it.presLabel,
         precio: it.precio, factor: it.factor, nivel: it.nivel,
         precioRef: it.precioRef ?? null,

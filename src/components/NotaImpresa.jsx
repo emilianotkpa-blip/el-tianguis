@@ -9,6 +9,14 @@ const EMPRESA = {
   tel:      "Tel. 986 863 28 18  ·  Cel. 986 112 51 24",
 }
 
+// La presentación que vale la pena imprimir: "Sin código" es cosa interna
+// (el producto aún no se da de alta) y al cliente no le dice nada.
+const presVisible = (it) => {
+  const l = String(it.presLabel ?? "").trim()
+  if (!l || it.presId === "libre" || it.tipo === "libre" || /^sin c[oó]digo$/i.test(l)) return ""
+  return l
+}
+
 export default function NotaImpresa({ folio, fecha, hora, cliente, vendedor, sucursal, items, pagos, totals, cambio, reimpresion }) {
   // Lo que el cliente se ahorró: por llevar paquete o caja en lugar de piezas
   // sueltas, más lo que le quitaron las reglas de precio. Solo se presume si
@@ -67,7 +75,7 @@ export default function NotaImpresa({ folio, fecha, hora, cliente, vendedor, suc
           {(items ?? []).map((it, i) => (
             <tr key={i}>
               <td className="num">{it.qty}</td>
-              <td>{it.nombre ?? it.name} <span className="nota-pres">({it.presLabel})</span></td>
+              <td>{it.nombre ?? it.name}{presVisible(it) && <> <span className="nota-pres">({presVisible(it)})</span></>}</td>
               <td className="num">{fmtMoney(it.precio ?? 0)}</td>
               <td className="num">{fmtMoney((it.precio ?? 0) * (it.qty ?? 1))}</td>
             </tr>
@@ -78,6 +86,21 @@ export default function NotaImpresa({ folio, fecha, hora, cliente, vendedor, suc
           ))}
         </tbody>
       </table>
+
+      {/* En rollo: cada producto en dos renglones, el nombre completo arriba y
+          cantidad × precio = importe abajo. En columnas no cabía en 48 mm. */}
+      <div className="nota-lineas">
+        <div className="nl-cab"><span>CANT. / DESCRIPCIÓN</span><span>IMPORTE</span></div>
+        {(items ?? []).map((it, i) => (
+          <div key={i} className="nl-item">
+            <div className="nl-nombre">{it.nombre ?? it.name}</div>
+            <div className="nl-detalle">
+              <span>{it.qty} {presVisible(it) || "pza"} × {fmtMoney(it.precio ?? 0)}</span>
+              <strong>{fmtMoney((it.precio ?? 0) * (it.qty ?? 1))}</strong>
+            </div>
+          </div>
+        ))}
+      </div>
 
       {/* Totales */}
       <div className="nota-totales">

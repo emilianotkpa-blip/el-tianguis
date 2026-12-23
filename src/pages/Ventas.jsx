@@ -707,6 +707,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
 
   const itemsPayload = () => cart.map(it => ({
     sku: it.sku, name: it.name, nombre: it.name,
+        ...(it.tipo ? { tipo: it.tipo } : {}),
     presId: it.presId, presLabel: it.presLabel,
     precio: it.precio, factor: it.factor,
     precioRef: it.precioRef ?? null,
@@ -787,6 +788,33 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     }
   }
 
+  // ── Verificar (paso 2): ← → recorren Cliente, Editar carrito y Enviar a
+  // Caja; Enter hace lo del que esté marcado. Entra marcado "Enviar a Caja",
+  // así llegar y dar Enter sigue enviando.
+  const verifRef = useRef(null)
+  useEffect(() => {
+    if (step !== 1) return
+    const controles = () => [...(verifRef.current?.querySelectorAll(".verif-ctl, .verif-cliente button.select-trigger, .verif-cliente > .select-wrap > button") ?? [])]
+      .filter((el, i, a) => a.indexOf(el) === i && !el.disabled)
+    const t = setTimeout(() => verifRef.current?.querySelector(".verif-enviar")?.focus(), 60)
+    const onKey = (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Tab") return
+      if (document.querySelector(".select-menu")) return
+      const lista = controles()
+      if (!lista.length) return
+      // Orden en pantalla: de izquierda a derecha y de arriba abajo
+      lista.sort((a, b) => { const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect(); return Math.abs(ra.top - rb.top) > 8 ? ra.top - rb.top : ra.left - rb.left })
+      const i = lista.indexOf(document.activeElement)
+      if (e.key === "Tab" && i < 0) return
+      e.preventDefault()
+      const dir = e.key === "ArrowLeft" || (e.key === "Tab" && e.shiftKey) ? -1 : 1
+      const j = i < 0 ? lista.length - 1 : (i + dir + lista.length) % lista.length
+      lista[j].focus()
+    }
+    document.addEventListener("keydown", onKey)
+    return () => { clearTimeout(t); document.removeEventListener("keydown", onKey) }
+  }, [step])
+
   useEffect(() => {
     const onKey = (e) => {
       if (e.key !== "Enter" || e.repeat) return
@@ -856,7 +884,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   // ── STEP 1: Verificar pedido ─────────────────────────
   if (step === 1) {
     return (
-      <div className="page" style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden", paddingBottom: 0, paddingLeft: 12, paddingRight: 12 }}>
+      <div className="page" ref={verifRef} style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0, overflow: "hidden", paddingBottom: 0, paddingLeft: 12, paddingRight: 12 }}>
         <Stepper steps={STEPS} current={1} />
         <div style={{ flex: 1, overflow: "auto" }}>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(200px, 1fr))", gap: 12, marginBottom: 16 }}>
@@ -891,7 +919,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
           </div>
           <div className="card" style={{ position: "sticky", bottom: 0 }}>
             <div className="card-body" style={{ padding: "12px 16px" }}>
-              <div style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
+              <div className="verif-cliente" style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
                 <label style={{ fontSize: 12, color: "var(--text-muted)", whiteSpace: "nowrap" }}>Cliente</label>
                 <Select
                   value={cliente}
@@ -910,8 +938,8 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                 </div>
                 <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
                   <div style={{ fontFamily: "var(--font-mono)", fontSize: 20, fontWeight: 800 }}>{fmtMoney(total)}</div>
-                  <button className="btn btn-default" onClick={() => setStep(0)}><Icon name="chevronLeft" size={13} /> Editar carrito</button>
-                  <button className="btn btn-wine" onClick={enviarACaja} disabled={saving}>
+                  <button className="btn btn-default verif-ctl" onClick={() => setStep(0)}><Icon name="chevronLeft" size={13} /> Editar carrito</button>
+                  <button className="btn btn-wine verif-ctl verif-enviar" onClick={enviarACaja} disabled={saving}>
                     <Icon name="check" size={13} /> {saving ? "Enviando…" : "Enviar a Caja"}
                     {!saving && <kbd className="kbd">Enter</kbd>}
                   </button>

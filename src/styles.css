@@ -1388,6 +1388,7 @@ input:disabled, select:disabled, textarea:disabled {
 /* ============ PRINT ============ */
 .print-folio-only  { display: none; }
 .print-nota-wrapper { display: none; }
+.nota-lineas { display: none; }
 
 @media print {
   /* --- Folio slip (Ventas step 4) --- 58mm thermal */
@@ -1425,9 +1426,17 @@ input:disabled, select:disabled, textarea:disabled {
   /* Rollo de 5.5 cm: una copia debajo de la otra, con su línea de corte */
   html[data-hoja="rollo"] body.print-nota .print-nota-wrapper {
     grid-template-columns: 1fr;
-    width: 48mm;
+    width: var(--rollo-ancho, 48mm);
     height: auto;
   }
+  /* Rollo: renglones en lugar de la tabla de columnas */
+  html[data-hoja="rollo"] .nota-table { display: none; }
+  html[data-hoja="rollo"] .nota-lineas { display: block; margin: 4px 0; border-top: 1px solid #000; }
+  html[data-hoja="rollo"] .nl-cab { display: flex; justify-content: space-between; font-size: 9.5px; font-weight: 800; border-bottom: 1px solid #000; padding: 1px 0; }
+  html[data-hoja="rollo"] .nl-item { padding: 3px 0 2px; border-bottom: 1px dotted #000; }
+  html[data-hoja="rollo"] .nl-nombre { font-size: 11.5px; font-weight: 800; line-height: 1.2; }
+  html[data-hoja="rollo"] .nl-detalle { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; line-height: 1.3; }
+  html[data-hoja="rollo"] .nl-detalle strong { font-size: 12px; font-weight: 900; white-space: nowrap; }
   html[data-hoja="rollo"] .nota-copia {
     border-right: 0;
     border-bottom: 1px dashed #000;
@@ -1484,6 +1493,7 @@ input:disabled, select:disabled, textarea:disabled {
   .nota-table td { font-size: 8px; padding: 1px; vertical-align: top; }
   .nota-table .num { text-align: right; }
   .nota-pres { opacity: .7; }
+  .nota-lineas { display: none; }
   .nota-totales { margin-top: 4px; border-top: 1px solid #000; padding-top: 3px; font-size: 9px; }
   .nota-totales .nt-row { display: flex; justify-content: space-between; }
   .nota-totales .nt-total { font-weight: 700; font-size: 11px; }
@@ -5294,3 +5304,58 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .pc-entrega-pronto { font-weight: 600; color: var(--wine-700); }
 .pc-reprog { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 10px 12px; margin-bottom: 14px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-sunken); font-size: 13px; }
 .pc-reprog input { width: auto; }
+
+/* ── Barra lateral escondible (escritorio) ── */
+.barra-toggle {
+  margin-left: auto; width: 26px; height: 26px; display: grid; place-items: center;
+  border-radius: 7px; border: 1px solid rgba(255,255,255,.14); background: rgba(255,255,255,.06);
+  color: var(--sidebar-text); cursor: pointer; flex-shrink: 0; opacity: .75;
+}
+.barra-toggle:hover, .barra-toggle:focus-visible { opacity: 1; background: rgba(255,255,255,.12); }
+@media (min-width: 901px) {
+  .app.barra-oculta { grid-template-columns: minmax(0, 1fr); }
+  .app.barra-oculta .app-main, .app.barra-oculta .page { min-width: 0; }
+  .app.barra-oculta .app-sidebar {
+    position: fixed; top: 0; bottom: 0; left: 0; width: 230px; z-index: 120;
+    transform: translateX(-100%);
+    transition: transform var(--dur-slow) var(--ease-out);
+    box-shadow: 8px 0 32px rgba(0,0,0,.35);
+  }
+  .app.barra-oculta.menu-abierto .app-sidebar { transform: none; }
+  .app.barra-oculta .menu-telon {
+    display: block; position: fixed; inset: 0; z-index: 110;
+    background: rgba(15, 19, 24, .35);
+  }
+  .app.barra-oculta .menu-btn {
+    display: grid; place-items: center; width: 36px; height: 36px; margin-left: -6px;
+    background: transparent; border: 0; border-radius: var(--radius); color: var(--text); flex-shrink: 0; cursor: pointer;
+  }
+  .app.barra-oculta .menu-btn:hover { background: var(--bg-sunken); }
+}
+@media (max-width: 900px) { .barra-toggle { display: none; } }
+
+/* Notificación que lleva a una pantalla */
+.notif-item.con-enlace { cursor: pointer; }
+.notif-item.con-enlace:hover, .notif-item.con-enlace:focus-visible { background: var(--bg-sunken); outline: none; }
+
+/* Ajustes: ancho del rollo */
+.ancho-rollo { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 20px; }
+.ancho-rollo button {
+  padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-sunken);
+  color: var(--text); font-size: 13px; cursor: pointer;
+}
+.ancho-rollo button.on { border-color: var(--gold-400); background: rgba(240,191,46,.12); font-weight: 600; }
+
+/* Caja: fila de la cola marcada con el teclado */
+.cola-fila:focus-visible { outline: 2px solid var(--wine-600); outline-offset: -2px; background: color-mix(in srgb, var(--wine-700) 6%, transparent); }
+
+/* Productos · pendientes */
+.btn-pendientes { background: rgba(240,191,46,.16); border: 1px solid var(--gold-400); color: var(--text); }
+.vinculo-lista { display: flex; flex-direction: column; gap: 4px; max-height: 280px; overflow: auto; }
+.vinculo-op { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--border); background: var(--bg-sunken); color: var(--text); font-size: 13px; text-align: left; cursor: pointer; }
+.vinculo-op:hover { border-color: var(--wine-600); }
+.vinculo-op.on { border-color: var(--wine-700); background: color-mix(in srgb, var(--wine-700) 10%, transparent); }
+.vinculo-op .mono { font-family: var(--font-mono); color: var(--text-muted); font-size: 12px; }
+.vinculo-op .muted { font-size: 11px; }
+.vinculo-busca { width: 100%; max-width: none; }
+.vinculo-busca input { width: 100%; }
