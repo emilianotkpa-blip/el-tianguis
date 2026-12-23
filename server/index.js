@@ -2016,14 +2016,14 @@ app.get("/api/pedidos-clientes", async (req, res) => {
 })
 
 app.post("/api/pedidos-clientes", exigeSucursal(), async (req, res) => {
-  const { folio, fecha, cliente, sucursal, estado, fechaEntrega, total, items, observaciones } = req.body
+  const { folio, fecha, cliente, sucursal, estado, fechaEntrega, horaEntrega, total, items, observaciones } = req.body
   try {
     await nocoPost(T.pedidosClientes, {
       Folio: folio, Fecha: fecha, Cliente: cliente, Sucursal: sucursal,
       Estado: estado ?? "preparando", FechaEntrega: fechaEntrega ?? null,
       Total: total, Items_JSON: JSON.stringify(items ?? []),
       Observaciones: observaciones ?? "",
-      Meta_JSON: JSON.stringify({ ts_creado: Date.now() }),
+      Meta_JSON: JSON.stringify({ ts_creado: Date.now(), ...(horaEntrega ? { hora_entrega: String(horaEntrega).slice(0, 5) } : {}) }),
     })
     const campo = sucursal === "Repostero" ? "Repostero" : sucursal === "Bodega" ? "Bodega" : "Centro"
     for (const item of (items ?? [])) {

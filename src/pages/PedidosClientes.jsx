@@ -14,6 +14,27 @@ const STEPS_PC = ["preparando", "listo", "en_camino", "entregado"]
 
 const parseMeta = (s) => { try { return JSON.parse(s || "{}") } catch { return {} } }
 
+// Presentaciones que se pueden pedir: las activas; sin ninguna, la pieza suelta.
+const presDeProducto = (p) => {
+  const lista = (p.presentaciones || []).filter(x => x.activo !== false && x.id !== "kilo" && x.id !== "detalle")
+  return lista.length ? lista : [{ id: "pieza", label: "Pieza", factor: 1, precio: p.precio ?? 0 }]
+}
+const etiquetaPres = (x) => x.factor > 1 && !/\d/.test(x.label) ? `${x.label} ×${x.factor}` : x.label
+
+// "Hoy · 11:00", "Mañana · 11:00" o "vie 26 dic · 11:00"
+const ISO = (d) => d.toISOString().slice(0, 10)
+function fmtEntrega(fecha, hora) {
+  if (!fecha) return null
+  const f = String(fecha).slice(0, 10)
+  const hoy = new Date(); hoy.setMinutes(hoy.getMinutes() - hoy.getTimezoneOffset())
+  const man = new Date(hoy); man.setDate(man.getDate() + 1)
+  let dia
+  if (f === ISO(hoy)) dia = "Hoy"
+  else if (f === ISO(man)) dia = "Mañana"
+  else dia = new Date(f + "T12:00").toLocaleDateString("es-MX", { weekday: "short", day: "numeric", month: "short" })
+  return hora ? `${dia} · ${hora}` : dia
+}
+
 const fmtHora = (ts) => ts
   ? new Date(ts).toLocaleTimeString("es-MX", { hour: "2-digit", minute: "2-digit", hour12: false })
   : null
@@ -51,6 +72,8 @@ export default function PedidosClientesPage({ addToast }) {
   const [clienteId, setClienteId]         = useState("")
   const [sucursal, setSucursal]           = useState("Centro")
   const [fechaEntrega, setFechaEntrega]   = useState("")
+  const [horaEntrega, setHoraEntrega]     = useState("")
+  const [reprog, setReprog]               = useState({ fecha: "", hora: "", guardando: false })
   const [observaciones, setObservaciones] = useState("")
 
   // Quick-create client
@@ -80,29 +103,38 @@ export default function PedidosClientesPage({ addToast }) {
     [catalogo, prodSearch]
   )
 
-  const addToCart = (prod) => {
+  // Cada renglón del carrito es producto + presentación: 3 bultos y 20 piezas
+  // del mismo producto son dos renglones.
+  const addToCart = (prod, pres) => {
+    const key = `${prod._id}:${pres.id}`
     setCart((prev) => {
-      const existing = prev.find((x) => x.id === prod._id)
-      if (existing) return prev.map((x) => x.id === prod._id ? { ...x, qty: x.qty + 1 } : x)
-      return [...prev, { id: prod._id, sku: prod.sku, nombre: prod.name, precio: prod.precio ?? 0, qty: 1 }]
+      const existing = prev.find((x) => x.key === key)
+      if (existing) return prev.map((x) => x.key === key ? { ...x, qty: x.qty + 1 } : x)
+      return [...prev, {
+        key, id: prod._id, sku: prod.sku, nombre: prod.name,
+        presId: pres.id, presLabel: etiquetaPres(pres), factor: Number(pres.factor) || 1,
+        precio: Number(pres.precio) || 0, precioMayoreo: Number(pres.precioMayoreo) || 0, qty: 1,
+      }]
     })
   }
-  const removeFromCart = (id) => setCart((prev) => prev.filter((x) => x.id !== id))
-  const setQty = (id, qty) => {
-    if (qty <= 0) { removeFromCart(id); return }
-    setCart((prev) => prev.map((x) => x.id === id ? { ...x, qty } : x))
+  const removeFromCart = (key) => setCart((prev) => prev.filter((x) => x.key !== key))
+  const setQty = (key, qty) => {
+    if (qty <= 0) { removeFromCart(key); return }
+    setCart((prev) => prev.map((x) => x.key === key ? { ...x, qty } : x))
   }
+  const setPrecio = (key, precio) => setCart((prev) => prev.map((x) => x.key === key ? { ...x, precio } : x))
 
-  const cartTotal = cart.reduce((s, x) => s + x.precio * x.qty, 0)
+  const cartTotal = cart.reduce((s, x) => s + (Number(x.precio) || 0) * x.qty, 0)
   const clienteSeleccionado = clientes.find((c) => String(c.Id) === String(clienteId))
 
   const resetCart = () => {
     setCart([]); setClienteId(""); setSucursal("Centro")
-    setFechaEntrega(""); setObservaciones(""); setProdSearch("")
+    setFechaEntrega(""); setHoraEntrega(""); setObservaciones(""); setProdSearch("")
   }
 
   const confirmarPedido = async () => {
     if (cart.length === 0) return addToast({ kind: "err", msg: "Agrega al menos un producto" })
+    if (horaEntrega && !fechaEntrega) return addToast({ kind: "err", msg: "Pon también el día de entrega" })
     setSaving(true)
     try {
       const folio = "PC-" + String(Date.now()).slice(-6)
@@ -111,8 +143,9 @@ export default function PedidosClientesPage({ addToast }) {
         cliente: clienteSeleccionado?.Nombre ?? "Mostrador",
         sucursal, estado: "preparando",
         fechaEntrega: fechaEntrega || null,
+        horaEntrega: fechaEntrega && horaEntrega ? horaEntrega : null,
         total: cartTotal, observaciones,
-        items: cart.map((x) => ({ id: x.id, sku: x.sku, nombre: x.nombre, precio: x.precio, qty: x.qty })),
+        items: cart.map((x) => ({ id: x.id, sku: x.sku, nombre: x.nombre, presId: x.presId, presLabel: x.presLabel, factor: x.factor, precio: Number(x.precio) || 0, qty: x.qty })),
       })
       addToast({ kind: "ok", msg: "Pedido creado correctamente" })
       resetCart(); setView("list"); cargar()
@@ -129,6 +162,25 @@ export default function PedidosClientesPage({ addToast }) {
       await patchPedidoCliente(id, { Estado: nuevoEstado, Meta_JSON: JSON.stringify(meta) })
       addToast({ kind: "ok", msg: "Estado actualizado" }); cargar()
     } catch (err) { addToast({ kind: "err", msg: err.message }) }
+  }
+
+  // Reprogramar: cambia día y hora de un pedido ya creado
+  const abrirDetalle = (p) => {
+    setDetalle(p)
+    setReprog({ fecha: String(p.FechaEntrega ?? "").slice(0, 10), hora: parseMeta(p.Meta_JSON).hora_entrega ?? "", guardando: false })
+  }
+  const guardarReprog = async () => {
+    if (!reprog.fecha) return addToast({ kind: "err", msg: "Elige el día de entrega" })
+    setReprog(r => ({ ...r, guardando: true }))
+    try {
+      const meta = parseMeta(detalle.Meta_JSON)
+      meta.hora_entrega = reprog.hora || null
+      await patchPedidoCliente(detalle.Id, { FechaEntrega: reprog.fecha, Meta_JSON: JSON.stringify(meta) })
+      addToast({ kind: "ok", msg: `Entrega: ${fmtEntrega(reprog.fecha, reprog.hora)}` })
+      setDetalle({ ...detalle, FechaEntrega: reprog.fecha, Meta_JSON: JSON.stringify(meta) })
+      cargar()
+    } catch (err) { addToast({ kind: "err", msg: err.message }) }
+    finally { setReprog(r => ({ ...r, guardando: false })) }
   }
 
   const crearNuevoCliente = async () => {
@@ -178,24 +230,38 @@ export default function PedidosClientesPage({ addToast }) {
             <div className="card-body flush" style={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
               <table className="table">
                 <thead>
-                  <tr><th>Producto</th><th className="num">Precio</th><th></th></tr>
+                  <tr><th>Producto</th><th>Agregar por</th></tr>
                 </thead>
                 <tbody>
-                  {prodFiltered.map((p) => {
-                    const inCart = cart.find((x) => x.id === p._id)
+                  {prodFiltered.slice(0, 150).map((p) => {
+                    const stock = p.stock?.[sucursal.toLowerCase()] ?? 0
                     return (
                       <tr key={p._id}>
-                        <td>{p.name}</td>
-                        <td className="num">{p.precio > 0 ? fmtMoney(p.precio) : <span className="muted">Sin precio</span>}</td>
-                        <td className="actions-cell">
-                          {inCart
-                            ? <span className="badge badge-ok">{inCart.qty} en carrito</span>
-                            : <button className="btn btn-ghost btn-sm" onClick={() => addToCart(p)}><Icon name="plus" size={12} /></button>
-                          }
+                        <td>
+                          <div>{p.name}</div>
+                          <div className="muted" style={{ fontSize: 11 }}>{String(p.sku).padStart(4, "0")} · {stock.toLocaleString("es-MX")} pzs en {sucursal}</div>
+                        </td>
+                        <td>
+                          <div className="pc-pres">
+                            {presDeProducto(p).map((x) => {
+                              const n = cart.find((c) => c.key === `${p._id}:${x.id}`)?.qty
+                              return (
+                                <button key={x.id} className={`pc-pres-btn${n ? " on" : ""}`} onClick={() => addToCart(p, x)}
+                                  title={x.factor > 1 ? `${x.factor} piezas` : "Pieza suelta"}>
+                                  <span>{etiquetaPres(x)}</span>
+                                  <strong>{x.precio > 0 ? fmtMoney(x.precio) : "sin precio"}</strong>
+                                  {n ? <em>{n}</em> : <Icon name="plus" size={11} />}
+                                </button>
+                              )
+                            })}
+                          </div>
                         </td>
                       </tr>
                     )
                   })}
+                  {prodFiltered.length > 150 && (
+                    <tr><td colSpan={2} className="muted" style={{ textAlign: "center", fontSize: 12 }}>Escribe para buscar entre los {prodFiltered.length} productos</td></tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -209,15 +275,29 @@ export default function PedidosClientesPage({ addToast }) {
                 {cart.length === 0
                   ? <p className="muted" style={{ fontSize: 13, textAlign: "center", padding: "12px 0" }}>Sin productos agregados</p>
                   : cart.map((x) => (
-                    <div key={x.id} style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
-                      <div style={{ flex: 1, fontSize: 13, lineHeight: 1.3 }}>{x.nombre}</div>
-                      <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
-                        <button className="btn btn-ghost btn-sm" style={{ padding: "0 6px" }} onClick={() => setQty(x.id, x.qty - 1)}>−</button>
-                        <span style={{ minWidth: 22, textAlign: "center", fontSize: 13 }}>{x.qty}</span>
-                        <button className="btn btn-ghost btn-sm" style={{ padding: "0 6px" }} onClick={() => setQty(x.id, x.qty + 1)}>+</button>
+                    <div key={x.key} className="pc-linea">
+                      <div className="pc-linea-top">
+                        <div style={{ flex: 1, fontSize: 13, lineHeight: 1.3 }}>
+                          {x.nombre}
+                          <div className="muted" style={{ fontSize: 11 }}>{x.presLabel}{x.factor > 1 ? ` · ${(x.factor * x.qty).toLocaleString("es-MX")} pzs en total` : ""}</div>
+                        </div>
+                        <button className="btn btn-ghost btn-sm" title="Quitar" onClick={() => removeFromCart(x.key)}><Icon name="x" size={11} /></button>
                       </div>
-                      <div style={{ width: 60, textAlign: "right", fontSize: 13 }}>{fmtMoney(x.precio * x.qty)}</div>
-                      <button className="btn btn-ghost btn-sm" onClick={() => removeFromCart(x.id)}><Icon name="x" size={11} /></button>
+                      <div className="pc-linea-bot">
+                        <div style={{ display: "flex", alignItems: "center", gap: 2 }}>
+                          <button className="btn btn-ghost btn-sm" style={{ padding: "0 6px" }} onClick={() => setQty(x.key, x.qty - 1)}>−</button>
+                          <input className="pc-num" type="number" min="1" value={x.qty} aria-label="Cantidad"
+                            onChange={(e) => setQty(x.key, Math.max(0, parseInt(e.target.value, 10) || 0))} />
+                          <button className="btn btn-ghost btn-sm" style={{ padding: "0 6px" }} onClick={() => setQty(x.key, x.qty + 1)}>+</button>
+                        </div>
+                        <span className="muted" style={{ fontSize: 12 }}>×</span>
+                        <input className="pc-num pc-precio" type="number" min="0" step="0.01" value={x.precio} aria-label="Precio"
+                          onChange={(e) => setPrecio(x.key, e.target.value === "" ? "" : Number(e.target.value))} />
+                        {x.precioMayoreo > 0 && Number(x.precio) !== x.precioMayoreo && (
+                          <button className="btn btn-ghost btn-sm pc-may" title="Usar precio de mayoreo" onClick={() => setPrecio(x.key, x.precioMayoreo)}>May. {fmtMoney(x.precioMayoreo)}</button>
+                        )}
+                        <div style={{ marginLeft: "auto", fontSize: 13, fontWeight: 600 }}>{fmtMoney((Number(x.precio) || 0) * x.qty)}</div>
+                      </div>
                     </div>
                   ))
                 }
@@ -261,8 +341,12 @@ export default function PedidosClientesPage({ addToast }) {
                     />
                   </div>
                   <div className="form-row">
-                    <label>Fecha de entrega</label>
-                    <input type="date" value={fechaEntrega} onChange={(e) => setFechaEntrega(e.target.value)} />
+                    <label>Entrega programada</label>
+                    <div style={{ display: "flex", gap: 6 }}>
+                      <input type="date" value={fechaEntrega} min={todayISO()} onChange={(e) => setFechaEntrega(e.target.value)} style={{ flex: 1 }} aria-label="Día de entrega" />
+                      <input type="time" value={horaEntrega} onChange={(e) => setHoraEntrega(e.target.value)} style={{ width: 110 }} aria-label="Hora de entrega" />
+                    </div>
+                    {fechaEntrega && <span className="muted" style={{ fontSize: 12 }}>Se entrega: <strong>{fmtEntrega(fechaEntrega, horaEntrega)}</strong></span>}
                   </div>
                   <div className="form-row">
                     <label>Observaciones</label>
@@ -365,10 +449,15 @@ export default function PedidosClientesPage({ addToast }) {
                       <td data-label="Cliente" className="td-titulo"><strong>{p.Cliente}</strong></td>
                       <td data-label="Sucursal"><span className="badge badge-neutral">{p.Sucursal}</span></td>
                       <td className="num td-importe" data-label="Total"><strong>{fmtMoney(p.Total ?? 0)}</strong></td>
-                      <td className="muted" data-label="Entrega">{p.FechaEntrega ?? "—"}</td>
+                      <td data-label="Entrega">{(() => {
+                        const t = fmtEntrega(p.FechaEntrega, parseMeta(p.Meta_JSON).hora_entrega)
+                        if (!t) return <span className="muted">—</span>
+                        const pronto = /^(Hoy|Mañana)/.test(t) && !["entregado", "cancelado"].includes((p.Estado ?? "").toLowerCase())
+                        return <span className={pronto ? "pc-entrega-pronto" : ""}>{t}</span>
+                      })()}</td>
                       <td data-label="Estado">{badge((p.Estado ?? "").toLowerCase())}</td>
                       <td className="actions-cell">
-                        <button className="btn btn-ghost btn-sm" title="Ver detalle" onClick={() => setDetalle(p)}>
+                        <button className="btn btn-ghost btn-sm" title="Ver detalle" onClick={() => abrirDetalle(p)}>
                           <Icon name="eye" size={12} />
                         </button>
                         {p.Estado === "preparando" && (
@@ -468,17 +557,26 @@ export default function PedidosClientesPage({ addToast }) {
               <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px 16px", fontSize: 13, marginBottom: 16 }}>
                 <div><span className="muted">Sucursal:</span> {detalle.Sucursal}</div>
                 <div><span className="muted">Pedido:</span> {fmtDateTime(meta.ts_creado) ?? detalle.Fecha}</div>
-                <div><span className="muted">Entrega:</span> {detalle.FechaEntrega ?? "—"}</div>
+                <div><span className="muted">Entrega:</span> {fmtEntrega(detalle.FechaEntrega, meta.hora_entrega) ?? "—"}</div>
                 <div><span className="muted">Estado:</span> {badge(estNorm)}</div>
                 {detalle.Observaciones && <div style={{ gridColumn: "1/-1" }}><span className="muted">Obs:</span> {detalle.Observaciones}</div>}
               </div>
+              {!["entregado", "cancelado"].includes(estNorm) && (
+                <div className="pc-reprog">
+                  <Icon name="calendar" size={14} />
+                  <span>Programar entrega</span>
+                  <input type="date" value={reprog.fecha} onChange={(e) => setReprog(r => ({ ...r, fecha: e.target.value }))} aria-label="Día de entrega" />
+                  <input type="time" value={reprog.hora} onChange={(e) => setReprog(r => ({ ...r, hora: e.target.value }))} aria-label="Hora de entrega" />
+                  <button className="btn btn-wine btn-sm" disabled={reprog.guardando} onClick={guardarReprog}>{reprog.guardando ? "Guardando…" : "Guardar"}</button>
+                </div>
+              )}
               {items.length > 0
                 ? <table className="table">
                     <thead><tr><th>Producto</th><th className="num">Precio</th><th className="num">Cant.</th><th className="num">Subtotal</th></tr></thead>
                     <tbody>
                       {items.map((it, i) => (
                         <tr key={i}>
-                          <td>{it.nombre}</td>
+                          <td>{it.nombre}{it.presLabel && <div className="muted" style={{ fontSize: 11 }}>{it.presLabel}{it.factor > 1 ? ` · ${(it.factor * it.qty).toLocaleString("es-MX")} pzs` : ""}</div>}</td>
                           <td className="num">{fmtMoney(it.precio)}</td>
                           <td className="num">{it.qty}</td>
                           <td className="num"><strong>{fmtMoney(it.precio * it.qty)}</strong></td>
