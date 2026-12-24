@@ -17,6 +17,9 @@ import { soloProductos, soloDescuentos, sumaDescuentos } from "../promos"
 import { SUCURSALES } from "../data"
 import { coincide } from "../buscar"
 
+// Más cambio que esto no se da en mostrador: es un error de captura
+const CAMBIO_MAXIMO = 5000
+
 const METODOS = ["Efectivo", "Tarjeta", "Transferencia", "Crédito 8d", "Crédito 15d"]
 // Cómo se ve cada forma de pago en el cobro. Las tres de todos los días van
 // grandes; el crédito queda al final, más chico, porque casi no se usa.
@@ -140,6 +143,11 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
   }
 
   const ejecutarCobro = async (forzar = false) => {
+    // Un código de barras escaneado en el campo de pago se lee como miles de
+    // millones de pesos de cambio (pasó con F-2026-0122). Nadie da tanto cambio.
+    if (cambio > CAMBIO_MAXIMO) {
+      return addToast({ kind: "err", msg: `El cambio sería ${fmtMoney(cambio)}: revisa lo recibido, parece que se escaneó un código en el pago` })
+    }
     setSaving(true)
     try {
       await cobrarNota(nota.Id, {

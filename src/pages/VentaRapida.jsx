@@ -12,6 +12,9 @@ import { fmtMoney, todayISO, precioMenudeo, horaLocal } from "../utils"
 import { evaluarPromos } from "../promos"
 import { coincide } from "../buscar"
 
+// Más cambio que esto no se da en mostrador: es un error de captura
+const CAMBIO_MAXIMO = 5000
+
 const METODOS = ["Efectivo", "Tarjeta", "Transferencia"]
 const ICONO_METODO = { Efectivo: "money", Tarjeta: "card", Transferencia: "transfer" }
 
@@ -146,7 +149,14 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   // ── Precio editable con la nube, el mismo de Ventas ──────
   // La marca de "actualizado" vive en el catálogo: la que se puso en Ventas se
   // ve aquí y al revés (al abrir se recarga el catálogo).
-  const llaveDe = (it) => it.presId === "pieza" ? "base" : it.presId
+  // "pieza" sin más es la línea sin presentación, pero hay productos con una
+  // presentación que se llama justo "pieza": esa es real y tiene su precio.
+  const presDeLinea = (it) => {
+    const id = String(it.presId ?? "").replace(/_may$/, "")
+    const prod = productos.find(p => p.sku === it.sku)
+    return prod?.presentaciones?.some(x => String(x.id) === id) ? id : null
+  }
+  const llaveDe = (it) => presDeLinea(it) ? it.presId : (String(it.presId).endsWith("_may") ? "base_may" : "base")
   const marcaDe = (it) => productos.find(p => p.sku === it.sku)?.preciosActualizados?.[llaveDe(it)] ?? null
   const precioBloqueado = (it) => {
     if (it.porMonto) return true
@@ -167,7 +177,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     }
     const prod = productos.find(p => p.sku === it.sku)
     if (!prod) return
-    const presId  = it.presId === "pieza" ? null : String(it.presId).replace(/_may$/, "")
+    const presId  = presDeLinea(it)
     const mayoreo = !!it.esMayoreo || String(it.presId).endsWith("_may")
     const campo   = mayoreo ? "precioMayoreo" : "precio"
     const grupo   = opciones.todoGrupo ? String(prod.grupo ?? "").trim() : ""
@@ -259,6 +269,11 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
 
   // ── Cobro ────────────────────────────────────────────
   const cobrar = async () => {
+    // Un código de barras escaneado en el campo de pago se lee como miles de
+    // millones de pesos de cambio (pasó con F-2026-0122). Nadie da tanto cambio.
+    if (cambio > CAMBIO_MAXIMO) {
+      return addToast({ kind: "err", msg: `El cambio sería ${fmtMoney(cambio)}: revisa lo recibido, parece que se escaneó un código en el pago` })
+    }
     if (!puedeCobrar) {
       if (tieneTarjeta && !folioTerminal.trim()) {
         return addToast({ kind: "err", msg: "Falta el folio de la terminal" })

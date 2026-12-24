@@ -5448,3 +5448,13 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
   .hm-pie { margin-top: 12pt; font-size: 8pt; text-align: right; }
 }
 @media print { html:has(body.print-hoja-merc), body.print-hoja-merc { background: #fff !important; } }
+
+/* Recepción de mercancía: buscar por nombre */
+.rm-busca { position: relative; flex: 1; }
+.rm-lista { position: absolute; left: 0; right: 0; top: calc(100% + 4px); z-index: 30; margin: 0; padding: 4px; list-style: none;
+  background: var(--bg-elev, var(--bg)); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 8px 24px rgba(0,0,0,.18); max-height: 300px; overflow-y: auto; }
+.rm-lista li { display: flex; gap: 10px; align-items: baseline; padding: 7px 9px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.rm-lista li.activo { background: var(--bg-sunken); }
+.rm-sku { font-size: 11px; color: var(--text-muted); min-width: 36px; }
+.rm-nombre { flex: 1; }
+.rm-unidad { font-size: 11px; color: var(--text-muted); }

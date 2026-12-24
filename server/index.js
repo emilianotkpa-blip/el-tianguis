@@ -1480,6 +1480,9 @@ const presDe = (p) => {
 // puede tener ids distintos para el mismo "1/4 kg".
 async function aplicarPrecio(p, { presId, presLabel, mayoreo, precio, por }) {
   const update = { Id: p.Id }
+  // "pieza" es lo que Ventas manda cuando la línea no tiene presentación; pero
+  // si el producto tiene una presentación con ese id, el precio es de ella.
+  presId = presIdReal(p, presId)
   let antes, llave
   if (presId || presLabel) {
     const pres = presDe(p)
@@ -1531,12 +1534,18 @@ const sinPermisoPrecios = (req, res) => {
   return false
 }
 
+function presIdReal(p, presId) {
+  if (!presId) return null
+  const id = String(presId).replace(/_may$/, "")
+  if (presDe(p).some(x => String(x.id) === id)) return id
+  return id === "pieza" ? null : id
+}
+
 app.patch("/api/catalogo/:id/precio", async (req, res) => {
   const id = parseInt(req.params.id, 10)
   const precio = Math.round(Number(req.body?.precio) * 100) / 100
   const mayoreo = req.body?.mayoreo === true
-  // "pieza" es lo que Ventas usa cuando el producto no tiene presentaciones
-  const presId = req.body?.presId && req.body.presId !== "pieza" ? String(req.body.presId) : null
+  const presId = req.body?.presId ? String(req.body.presId) : null
   if (!id) return res.status(400).json({ error: "Producto no válido" })
   if (sinPermisoPrecios(req, res)) return
   if (!(precio > 0)) return res.status(400).json({ error: "El precio tiene que ser mayor a 0" })
@@ -1568,11 +1577,13 @@ app.post("/api/ia/aplicar", exigeNivel("directivo"), async (req, res) => {
 app.post("/api/catalogo/:id/codigo", exigeNivel("cajero"), async (req, res) => {
   const id = parseInt(req.params.id, 10)
   const codigo = String(req.body?.codigo ?? "").trim()
-  const presId = req.body?.presId && req.body.presId !== "pieza" ? String(req.body.presId) : null
+  let presId = req.body?.presId ? String(req.body.presId) : null
   if (!id || !codigo) return res.status(400).json({ error: "Falta el producto o el código" })
   if (!/^[0-9A-Za-z-]{3,40}$/.test(codigo)) return res.status(400).json({ error: "Ese código no parece de un escáner" })
   try {
     const todos = await nocoGet(T.productos)
+    const este = todos.find(x => x.Id === id)
+    if (este) presId = presIdReal(este, presId)
     for (const p of todos) {
       if (p.Id === id && !presId) continue
       if (String(p.CodigoBarras ?? "").trim() === codigo && p.Id !== id) return res.status(409).json({ error: `Ese código ya es de «${p.Descripcion}»` })
@@ -1665,7 +1676,7 @@ app.post("/api/grupos/precio", async (req, res) => {
   const grupo = nombreGrupo(req.body?.grupo)
   const precio = Math.round(Number(req.body?.precio) * 100) / 100
   const mayoreo = req.body?.mayoreo === true
-  const presId = req.body?.presId && req.body.presId !== "pieza" ? String(req.body.presId) : null
+  const presId = req.body?.presId ? String(req.body.presId) : null
   const presLabel = req.body?.presLabel ? String(req.body.presLabel) : null
   if (!grupo) return res.status(400).json({ error: "Falta el grupo" })
   if (sinPermisoPrecios(req, res)) return
@@ -2462,14 +2473,16 @@ app.post("/api/pedidos-mercancia/:id/avanzar", async (req, res) => {
 })
 
 // ── Recepción masiva de mercancía ─────────────────────
-// POST { items: [{sku, qty}] } → suma qty a Bodega de cada producto
+// POST { items: [{sku, qty, factor}] } → suma qty × factor (la caja, el bulto
+// en unidades base) a Bodega de cada producto
 app.post("/api/inventarios/recepcion-masiva", async (req, res) => {
   const { items } = req.body
   if (!Array.isArray(items) || items.length === 0)
     return res.status(400).json({ error: "items requerido" })
   const results = []
-  for (const { sku, qty } of items) {
-    const n = parseInt(qty, 10)
+  for (const { sku, qty, factor } of items) {
+    const f = Number(factor) > 0 ? Number(factor) : 1
+    const n = Math.round((parseInt(qty, 10) || 0) * f)
     if (!sku || n <= 0) { results.push({ sku, ok: false, error: "qty inválido" }); continue }
     const rows = await nocoGet(T.stock, `&where=(Producto_Codigo,eq,${parseInt(sku, 10)})`)
     if (!rows.length) { results.push({ sku, ok: false, error: "Producto no encontrado" }); continue }

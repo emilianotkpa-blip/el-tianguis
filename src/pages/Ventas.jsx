@@ -630,7 +630,14 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
 
   // La marca de "actualizado" de una línea de la nota: misma llave que usa el
   // servidor ("base" sin presentaciones, "caja_may" para mayoreo de caja).
-  const llaveDe = (it) => it.presId === "pieza" ? "base" : it.presId
+  // "pieza" sin más es la línea sin presentación, pero hay productos con una
+  // presentación que se llama justo "pieza": esa es real y tiene su precio.
+  const presDeLinea = (it) => {
+    const id = String(it.presId ?? "").replace(/_may$/, "")
+    const prod = productos.find(p => p.sku === it.sku)
+    return prod?.presentaciones?.some(x => String(x.id) === id) ? id : null
+  }
+  const llaveDe = (it) => presDeLinea(it) ? it.presId : (String(it.presId).endsWith("_may") ? "base_may" : "base")
   const marcaDe = (it) => productos.find(p => p.sku === it.sku)?.preciosActualizados?.[llaveDe(it)] ?? null
 
   // Corregir el precio en la nota lo corrige en el catálogo: los precios se
@@ -648,7 +655,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     }
     const prod = productos.find(p => p.sku === it.sku)
     if (!prod) return
-    const presId  = it.presId === "pieza" ? null : String(it.presId).replace(/_may$/, "")
+    const presId  = presDeLinea(it)
     const mayoreo = !!it.esMayoreo
     const grupo = opciones.todoGrupo ? String(prod.grupo ?? "").trim() : ""
     if (grupo) {

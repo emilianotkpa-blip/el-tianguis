@@ -25,24 +25,71 @@ function RecepcionModal({ productos, onClose, onDone, addToast }) {
   const [saving, setSaving]     = useState(false)
   const skuRef = useRef(null)
 
-  const resolveProducto = (raw) =>
-    productos.find(p => p.sku === raw || p.codigoBarras === raw)
+  const [elegido, setElegido]   = useState(null)   // producto escogido de la lista
+  const [activo, setActivo]     = useState(0)      // fila resaltada con flechas
+  const qtyRef = useRef(null)
 
-  const addItem = () => {
+  const resolveProducto = (raw) =>
+    productos.find(p => p.sku === raw || p.sku === raw.padStart(4, "0") || p.codigoBarras === raw)
+
+  // Lo que se recibe casi siempre llega en su empaque más grande (caja,
+  // bulto); por eso se propone esa. Se puede cambiar línea por línea.
+  const unidadesDe = (prod) => {
+    const pres = (prod.presentaciones ?? []).filter(x => x.activo !== false && Number(x.factor) > 0)
+    const base = { id: "base", label: prod.unidadBase === "gramo" ? "Gramo" : "Pieza", factor: 1 }
+    const lista = [...pres.map(x => ({ id: String(x.id), label: x.label || x.id, factor: Number(x.factor) }))]
+    if (!lista.some(x => x.factor === 1)) lista.push(base)
+    return lista.sort((a, b) => b.factor - a.factor)
+  }
+
+  const coincidencias = useMemo(() => {
+    const q = skuInput.trim()
+    if (q.length < 2 || elegido) return []
+    return productos.filter(p => coincide(q, p.name, p.sku, p.codigoBarras)).slice(0, 8)
+  }, [skuInput, productos, elegido])
+  useEffect(() => { setActivo(0) }, [skuInput])
+
+  const elegir = (prod) => {
+    setElegido(prod)
+    setSkuInput(`${prod.sku} · ${prod.name}`)
+    setTimeout(() => { qtyRef.current?.focus(); qtyRef.current?.select() }, 0)
+  }
+
+  const addItem = (prodDirecto) => {
     const raw = skuInput.trim()
     const qty = parseInt(qtyInput, 10) || 0
-    if (!raw || qty <= 0) return
-    const prod = resolveProducto(raw)
-    if (!prod) { addToast({ kind: "err", msg: `No encontrado: ${raw}` }); return }
+    if (qty <= 0) return
+    let prod = prodDirecto ?? elegido, unidad = null
+    if (!prod && raw) {
+      prod = resolveProducto(raw)
+      // Código de barras de una presentación: esa es la unidad que llegó
+      if (!prod) {
+        for (const p of productos) {
+          const pr = (p.presentaciones ?? []).find(x => x.codigoBarras && String(x.codigoBarras) === raw)
+          if (pr) { prod = p; unidad = String(pr.id); break }
+        }
+      }
+      if (!prod && coincidencias.length) prod = coincidencias[activo] ?? coincidencias[0]
+    }
+    if (!prod) { if (raw) addToast({ kind: "err", msg: `No encontrado: ${raw}` }); return }
+    const unidades = unidadesDe(prod)
+    const u = unidades.find(x => x.id === unidad) ?? unidades[0]
     setItems(prev => {
-      const ex = prev.find(it => it.sku === prod.sku)
-      if (ex) return prev.map(it => it.sku === prod.sku ? { ...it, qty: it.qty + qty } : it)
-      return [...prev, { sku: prod.sku, name: prod.name, qty }]
+      const ex = prev.find(it => it.sku === prod.sku && it.unidad === u.id)
+      if (ex) return prev.map(it => it === ex ? { ...it, qty: it.qty + qty } : it)
+      return [...prev, { sku: prod.sku, name: prod.name, qty, unidad: u.id, factor: u.factor, unidades, unidadBase: prod.unidadBase }]
     })
     setSkuInput("")
     setQtyInput("1")
+    setElegido(null)
     setTimeout(() => skuRef.current?.focus(), 0)
   }
+
+  const cambiarUnidad = (i, id) => setItems(prev => prev.map((it, j) => {
+    if (j !== i) return it
+    const u = it.unidades.find(x => x.id === id)
+    return u ? { ...it, unidad: u.id, factor: u.factor } : it
+  }))
 
   const parseCsv = (text) => {
     const lines = text.split("\n").map(l => l.trim()).filter(Boolean)
@@ -69,7 +116,7 @@ function RecepcionModal({ productos, onClose, onDone, addToast }) {
       const r = await fetch("/api/inventarios/recepcion-masiva", {
         method: "POST",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionStorage.getItem("elt_token")}` },
-        body: JSON.stringify({ items: valid }),
+        body: JSON.stringify({ items: valid.map(it => ({ sku: it.sku, qty: it.qty, factor: it.factor ?? 1 })) }),
       }).then(r => r.json())
       const ok = (r.results ?? []).filter(x => x.ok).length
       const err = (r.results ?? []).filter(x => !x.ok).length
@@ -95,32 +142,67 @@ function RecepcionModal({ productos, onClose, onDone, addToast }) {
       {tab === "manual" && (
         <>
           <div style={{ display: "flex", gap: 8, marginBottom: 12 }}>
-            <input ref={skuRef} value={skuInput} autoFocus
-              onChange={e => setSkuInput(e.target.value)}
-              onKeyDown={e => e.key === "Enter" && addItem()}
-              placeholder="SKU o código de barras…" style={{ flex: 1 }} />
-            <input type="number" min="1" value={qtyInput}
+            <div className="rm-busca">
+              <input ref={skuRef} value={skuInput} autoFocus autoComplete="off" name="recepcion-producto"
+                onChange={e => { setSkuInput(e.target.value); setElegido(null) }}
+                onKeyDown={e => {
+                  if (e.key === "ArrowDown" && coincidencias.length) { e.preventDefault(); setActivo(a => Math.min(a + 1, coincidencias.length - 1)) }
+                  else if (e.key === "ArrowUp" && coincidencias.length) { e.preventDefault(); setActivo(a => Math.max(a - 1, 0)) }
+                  else if (e.key === "Escape" && skuInput) { e.stopPropagation(); setSkuInput(""); setElegido(null) }
+                  else if (e.key === "Enter") {
+                    const raw = skuInput.trim()
+                    // Escáner o SKU exacto: se agrega de una vez
+                    if (elegido || resolveProducto(raw) || productos.some(p => (p.presentaciones ?? []).some(x => x.codigoBarras && String(x.codigoBarras) === raw))) addItem()
+                    else if (coincidencias.length) elegir(coincidencias[activo] ?? coincidencias[0])
+                    else addItem()
+                  }
+                }}
+                placeholder="Nombre, SKU o código de barras…" style={{ width: "100%" }} />
+              {coincidencias.length > 0 && (
+                <ul className="rm-lista" role="listbox">
+                  {coincidencias.map((p, i) => (
+                    <li key={p.sku} role="option" aria-selected={i === activo}
+                      className={i === activo ? "activo" : ""}
+                      onMouseEnter={() => setActivo(i)}
+                      onMouseDown={e => { e.preventDefault(); elegir(p) }}>
+                      <span className="tnum rm-sku">{p.sku}</span>
+                      <span className="rm-nombre">{p.name}</span>
+                      <span className="rm-unidad">{unidadesDe(p)[0].label}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <input ref={qtyRef} type="number" min="1" value={qtyInput}
               onChange={e => setQtyInput(e.target.value)}
               onKeyDown={e => e.key === "Enter" && addItem()}
               placeholder="Cant." style={{ width: 72, textAlign: "right" }} />
-            <button className="btn btn-wine btn-sm" onClick={addItem}>
+            <button className="btn btn-wine btn-sm" onClick={() => addItem()}>
               <Icon name="plus" size={12} /> Agregar
             </button>
           </div>
           {items.length === 0
             ? <div style={{ textAlign: "center", color: "var(--text-muted)", padding: "24px 0", fontSize: 13 }}>
-                Escanea o escribe el SKU de cada producto y su cantidad, luego Enter
+                Escanea, o escribe el nombre o el SKU, elige el producto y su cantidad, luego Enter.<br />
+                Se propone la unidad más grande (caja, bulto…); si llegó suelto, cámbiala en la lista.
               </div>
             : <div style={{ maxHeight: 280, overflowY: "auto", marginBottom: 4 }}>
                 <table className="table">
-                  <thead><tr><th>SKU</th><th>Producto</th><th className="num">Cant.</th><th></th></tr></thead>
-                  <tbody>{items.map(it => (
-                    <tr key={it.sku}>
+                  <thead><tr><th>SKU</th><th>Producto</th><th className="num">Cant.</th><th>Unidad</th><th className="num">Suma a Bodega</th><th></th></tr></thead>
+                  <tbody>{items.map((it, i) => (
+                    <tr key={it.sku + it.unidad}>
                       <td className="tnum" style={{ fontSize: 11 }}>{it.sku}</td>
                       <td>{it.name}</td>
                       <td className="num"><strong>{it.qty}</strong></td>
-                      <td><button className="btn btn-ghost btn-sm" style={{ color: "var(--err)" }}
-                        onClick={() => setItems(p => p.filter(x => x.sku !== it.sku))}>
+                      <td style={{ minWidth: 150 }}>
+                        {it.unidades.length > 1
+                          ? <Select value={it.unidad} onChange={v => cambiarUnidad(i, v)} ariaLabel={`Unidad de ${it.name}`}
+                              options={it.unidades.map(u => ({ value: u.id, label: u.label, hint: u.factor > 1 ? `× ${fmtBase(u.factor, it.unidadBase)}` : undefined }))} />
+                          : it.unidades[0].label}
+                      </td>
+                      <td className="num tnum" style={{ color: "var(--text-muted)" }}>{fmtBase(it.qty * it.factor, it.unidadBase)}</td>
+                      <td><button className="btn btn-ghost btn-sm" style={{ color: "var(--err)" }} aria-label="Quitar"
+                        onClick={() => setItems(p => p.filter((_, j) => j !== i))}>
                         <Icon name="x" size={11} /></button></td>
                     </tr>))}
                   </tbody>
