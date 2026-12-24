@@ -11,6 +11,7 @@ import { puedeEditarPrecios } from "../../shared/roles"
 import { fmtMoney, todayISO, precioMenudeo, horaLocal } from "../utils"
 import { evaluarPromos } from "../promos"
 import { coincide } from "../buscar"
+import { imprimirNota as imprimirNotaRollo } from "../impresion"
 
 // Más cambio que esto no se da en mostrador: es un error de captura
 const CAMBIO_MAXIMO = 5000
@@ -340,9 +341,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   }
 
   const imprimir = () => {
-    document.body.classList.add("print-nota")
-    window.print()
-    document.body.classList.remove("print-nota")
+    imprimirNotaRollo()
   }
 
   // Enter cobra cuando hay carrito y el buscador está vacío

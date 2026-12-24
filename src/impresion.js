@@ -62,6 +62,32 @@ export function aplicarHoja(hoja) {
   return elegida
 }
 
+// Imprimir la nota de venta. En rollo se mide el ticket y se pide una página
+// de ese alto exacto: "@page { size: 48mm auto }" no es válido y el navegador
+// lo ignoraba, así que usaba el papel que tuviera Windows y la impresora
+// encogía la página entera para que cupiera en el rollo (letra cada vez más
+// chica según el papel o lo largo de la nota).
+export function imprimirNota() {
+  const body = document.body
+  const etiqueta = document.getElementById("elt-pagina")
+  const antes = etiqueta?.textContent
+  if (hojaGuardada() === "rollo" && etiqueta) {
+    body.classList.add("midiendo-nota")
+    const alto = [...document.querySelectorAll(".print-nota-wrapper")]
+      .reduce((s, w) => s + w.getBoundingClientRect().height, 0)
+    body.classList.remove("midiendo-nota")
+    if (alto > 0) {
+      const mm = Math.ceil(alto * 25.4 / 96) + 10   // + margen de abajo para el corte
+      etiqueta.textContent = `@page { size: ${anchoRollo()}mm ${mm}mm; margin: 0 0 6mm; }`
+    }
+  }
+  body.classList.add("print-nota")
+  try { window.print() } finally {
+    body.classList.remove("print-nota")
+    if (etiqueta && antes != null) etiqueta.textContent = antes
+  }
+}
+
 // Imprimir sin el cuadro de Windows. Una página web no puede saltarse ese
 // cuadro por sí sola; Edge sí, si se abre con --kiosk-printing: manda todo
 // directo a la impresora PREDETERMINADA de Windows. Este archivo abre el panel

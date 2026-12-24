@@ -16,6 +16,7 @@ import { fmtMoney, todayISO, horaLocal, precioMenudeo } from "../utils"
 import { soloProductos, soloDescuentos, sumaDescuentos } from "../promos"
 import { SUCURSALES } from "../data"
 import { coincide } from "../buscar"
+import { imprimirNota as imprimirNotaRollo } from "../impresion"
 
 // Más cambio que esto no se da en mostrador: es un error de captura
 const CAMBIO_MAXIMO = 5000
@@ -136,9 +137,7 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
   }, [faltantes])
 
   const imprimirNota = () => {
-    document.body.classList.add("print-nota")
-    window.print()
-    document.body.classList.remove("print-nota")
+    imprimirNotaRollo()
     setNotaImpresa(true)
   }
 

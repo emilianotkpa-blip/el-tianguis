@@ -10,6 +10,7 @@ import { fmtMoney, fmtFecha, todayISO } from "../utils"
 import { SUCURSALES } from "../data"
 import { coincide } from "../buscar"
 import { puedeVer } from "../../shared/roles"
+import { imprimirNota as imprimirNotaRollo } from "../impresion"
 
 const EASE_OUT = [0.22, 1, 0.36, 1]
 const TZ = "America/Merida"
@@ -112,9 +113,7 @@ export default function HistorialVentas({ user, sucursalActiva, addToast, getIte
   useEffect(() => {
     if (!reimprimir) return
     const t = setTimeout(() => {
-      document.body.classList.add("print-nota")
-      window.print()
-      document.body.classList.remove("print-nota")
+      imprimirNotaRollo()
       setReimprimir(null)
     }, 80)
     return () => clearTimeout(t)

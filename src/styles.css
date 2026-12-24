@@ -1429,80 +1429,6 @@ input:disabled, select:disabled, textarea:disabled {
     width: var(--rollo-ancho, 48mm);
     height: auto;
   }
-  /* Rollo: renglones en lugar de la tabla de columnas */
-  html[data-hoja="rollo"] .nota-table { display: none; }
-  html[data-hoja="rollo"] .nota-lineas { display: block; margin: 4px 0; border-top: 1px solid #000; }
-  html[data-hoja="rollo"] .nl-cab { display: flex; justify-content: space-between; font-size: 9.5px; font-weight: 800; border-bottom: 1px solid #000; padding: 1px 0; }
-  html[data-hoja="rollo"] .nl-item { padding: 3px 0 2px; border-bottom: 1px dotted #000; }
-  html[data-hoja="rollo"] .nl-nombre { font-size: 11.5px; font-weight: 800; line-height: 1.2; }
-  html[data-hoja="rollo"] .nl-detalle { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; line-height: 1.3; }
-  html[data-hoja="rollo"] .nl-detalle strong { font-size: 12px; font-weight: 900; white-space: nowrap; }
-  html[data-hoja="rollo"] .nota-copia {
-    border-right: 0;
-    border-bottom: 1px dashed #000;
-    padding: 2mm 0 5mm;
-    /* La térmica imprime puntos: Courier es de trazo delgado y a 8 px sale
-       desvanecida. Letra sólida, más grande y en negro puro. */
-    font-family: Arial, Helvetica, sans-serif;
-    font-size: 11px;
-    font-weight: 600;
-    color: #000;
-    -webkit-font-smoothing: none;
-  }
-  html[data-hoja="rollo"] .nota-copia:last-child { border-bottom: 0; }
-  html[data-hoja="rollo"] .nota-header .nh-empresa { font-size: 16px; font-weight: 900; }
-  html[data-hoja="rollo"] .nota-header .nh-titular,
-  html[data-hoja="rollo"] .nota-header .nh-rfc,
-  html[data-hoja="rollo"] .nota-header .nh-giro,
-  html[data-hoja="rollo"] .nota-header .nh-suc,
-  html[data-hoja="rollo"] .nota-header .nh-dir,
-  html[data-hoja="rollo"] .nota-header .nh-tel { font-size: 10px; font-style: normal; }
-  html[data-hoja="rollo"] .nota-header .nh-suc { font-weight: 800; }
-  html[data-hoja="rollo"] .nota-meta { display: block; font-size: 11px; }
-  html[data-hoja="rollo"] .nota-meta span { display: block; }
-  html[data-hoja="rollo"] .nota-copia > div[style] { font-size: 11px !important; }
-  html[data-hoja="rollo"] .nota-table .fila-relleno { display: none; }
-  html[data-hoja="rollo"] .nota-pres { display: block; opacity: 1; font-weight: 500; }
-  html[data-hoja="rollo"] .nota-table th,
-  html[data-hoja="rollo"] .nota-table td { font-size: 10.5px; padding: 1px 0; }
-  html[data-hoja="rollo"] .nota-table th { font-weight: 800; }
-  html[data-hoja="rollo"] .nota-totales { font-size: 12px; font-weight: 700; }
-  html[data-hoja="rollo"] .nota-totales .nt-total { font-size: 15px; font-weight: 900; }
-  html[data-hoja="rollo"] .nota-pie { font-size: 11px; color: #000; font-weight: 700; }
-  html[data-hoja="rollo"] .nota-ahorro { font-size: 11px; padding: 3px; }
-  html[data-hoja="rollo"] .nota-copia * { color: #000 !important; border-color: #000 !important; }
-  .nota-copia {
-    padding: 8mm 6mm;
-    font-size: 10px;
-    font-family: Arial, sans-serif;
-    color: #000;
-    border-right: 1px dashed #000;
-  }
-  .nota-copia:last-child { border-right: none; }
-  .nota-header { text-align: center; margin-bottom: 6px; }
-  .nota-header .nh-empresa  { font-size: 13px; font-weight: 900; letter-spacing: 1px; }
-  .nota-header .nh-titular  { font-size: 9px; font-weight: 700; }
-  .nota-header .nh-rfc      { font-size: 8px; }
-  .nota-header .nh-giro     { font-size: 8px; font-style: italic; }
-  .nota-header .nh-suc      { font-size: 8.5px; font-weight: 700; margin-top: 1px; }
-  .nota-header .nh-dir      { font-size: 8px; }
-  .nota-header .nh-tel      { font-size: 8px; }
-  .nota-meta  { font-size: 9px; border-top: 1px solid #000; border-bottom: 1px solid #000; padding: 3px 0; margin-bottom: 4px; display: flex; justify-content: space-between; }
-  .nota-table { width: 100%; border-collapse: collapse; margin: 4px 0; }
-  .nota-table th { font-size: 8px; border-bottom: 1px solid #000; padding: 2px 1px; text-align: left; }
-  .nota-table td { font-size: 8px; padding: 1px; vertical-align: top; }
-  .nota-table .num { text-align: right; }
-  .nota-pres { opacity: .7; }
-  .nota-lineas { display: none; }
-  .nota-totales { margin-top: 4px; border-top: 1px solid #000; padding-top: 3px; font-size: 9px; }
-  .nota-totales .nt-row { display: flex; justify-content: space-between; }
-  .nota-totales .nt-total { font-weight: 700; font-size: 11px; }
-  .nota-ahorro {
-    margin-top: 5px; padding: 3px 4px; text-align: center;
-    border: 1px dashed #000; font-size: 9.5px; font-weight: 700; color: #000;
-  }
-  .nota-pie { text-align: center; font-size: 8px; margin-top: 6px; color: #555; }
-
   /* Fallback: si no se agrega clase al body */
   .app-sidebar, .app-header, .page-header .page-actions,
   .stepper, .btn, button, .filter-bar, .cart-actions { display: none !important; }
@@ -1510,6 +1436,97 @@ input:disabled, select:disabled, textarea:disabled {
   .app-main { overflow: visible; }
   .page { padding: 0; max-width: 100%; }
   .receipt, .card { box-shadow: none; border: none; }
+}
+
+/* Acomodo de la nota impresa. Vive fuera de @media print para poder medir su
+   alto en pantalla (src/impresion.js → imprimirNota) y pedir una página del
+   tamaño exacto del ticket. Solo existe dentro de .print-nota-wrapper, que en
+   pantalla está oculto. */
+/* Rollo: renglones en lugar de la tabla de columnas */
+html[data-hoja="rollo"] .nota-table { display: none; }
+html[data-hoja="rollo"] .nota-lineas { display: block; margin: 4px 0; border-top: 1px solid #000; }
+html[data-hoja="rollo"] .nl-cab { display: flex; justify-content: space-between; font-size: 9.5px; font-weight: 800; border-bottom: 1px solid #000; padding: 1px 0; }
+html[data-hoja="rollo"] .nl-item { padding: 3px 0 2px; border-bottom: 1px dotted #000; }
+html[data-hoja="rollo"] .nl-nombre { font-size: 11.5px; font-weight: 800; line-height: 1.2; }
+html[data-hoja="rollo"] .nl-detalle { display: flex; justify-content: space-between; gap: 6px; font-size: 11px; line-height: 1.3; }
+html[data-hoja="rollo"] .nl-detalle strong { font-size: 12px; font-weight: 900; white-space: nowrap; }
+html[data-hoja="rollo"] .nota-copia {
+  border-right: 0;
+  border-bottom: 1px dashed #000;
+  padding: 2mm 0 5mm;
+  /* La térmica imprime puntos: Courier es de trazo delgado y a 8 px sale
+     desvanecida. Letra sólida, más grande y en negro puro. */
+  font-family: Arial, Helvetica, sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  color: #000;
+  -webkit-font-smoothing: none;
+}
+html[data-hoja="rollo"] .nota-copia:last-child { border-bottom: 0; }
+html[data-hoja="rollo"] .nota-header .nh-empresa { font-size: 16px; font-weight: 900; }
+html[data-hoja="rollo"] .nota-header .nh-titular,
+html[data-hoja="rollo"] .nota-header .nh-rfc,
+html[data-hoja="rollo"] .nota-header .nh-giro,
+html[data-hoja="rollo"] .nota-header .nh-suc,
+html[data-hoja="rollo"] .nota-header .nh-dir,
+html[data-hoja="rollo"] .nota-header .nh-tel { font-size: 10px; font-style: normal; }
+html[data-hoja="rollo"] .nota-header .nh-suc { font-weight: 800; }
+html[data-hoja="rollo"] .nota-meta { display: block; font-size: 11px; }
+html[data-hoja="rollo"] .nota-meta span { display: block; }
+html[data-hoja="rollo"] .nota-copia > div[style] { font-size: 11px !important; }
+html[data-hoja="rollo"] .nota-table .fila-relleno { display: none; }
+html[data-hoja="rollo"] .nota-pres { display: block; opacity: 1; font-weight: 500; }
+html[data-hoja="rollo"] .nota-table th,
+html[data-hoja="rollo"] .nota-table td { font-size: 10.5px; padding: 1px 0; }
+html[data-hoja="rollo"] .nota-table th { font-weight: 800; }
+html[data-hoja="rollo"] .nota-totales { font-size: 12px; font-weight: 700; }
+html[data-hoja="rollo"] .nota-totales .nt-total { font-size: 15px; font-weight: 900; }
+html[data-hoja="rollo"] .nota-pie { font-size: 11px; color: #000; font-weight: 700; }
+html[data-hoja="rollo"] .nota-ahorro { font-size: 11px; padding: 3px; }
+html[data-hoja="rollo"] .nota-copia * { color: #000 !important; border-color: #000 !important; }
+.nota-copia {
+  padding: 8mm 6mm;
+  font-size: 10px;
+  font-family: Arial, sans-serif;
+  color: #000;
+  border-right: 1px dashed #000;
+}
+.nota-copia:last-child { border-right: none; }
+.nota-header { text-align: center; margin-bottom: 6px; }
+.nota-header .nh-empresa  { font-size: 13px; font-weight: 900; letter-spacing: 1px; }
+.nota-header .nh-titular  { font-size: 9px; font-weight: 700; }
+.nota-header .nh-rfc      { font-size: 8px; }
+.nota-header .nh-giro     { font-size: 8px; font-style: italic; }
+.nota-header .nh-suc      { font-size: 8.5px; font-weight: 700; margin-top: 1px; }
+.nota-header .nh-dir      { font-size: 8px; }
+.nota-header .nh-tel      { font-size: 8px; }
+.nota-meta  { font-size: 9px; border-top: 1px solid #000; border-bottom: 1px solid #000; padding: 3px 0; margin-bottom: 4px; display: flex; justify-content: space-between; }
+.nota-table { width: 100%; border-collapse: collapse; margin: 4px 0; }
+.nota-table th { font-size: 8px; border-bottom: 1px solid #000; padding: 2px 1px; text-align: left; }
+.nota-table td { font-size: 8px; padding: 1px; vertical-align: top; }
+.nota-table .num { text-align: right; }
+.nota-pres { opacity: .7; }
+.nota-lineas { display: none; }
+.nota-totales { margin-top: 4px; border-top: 1px solid #000; padding-top: 3px; font-size: 9px; }
+.nota-totales .nt-row { display: flex; justify-content: space-between; }
+.nota-totales .nt-total { font-weight: 700; font-size: 11px; }
+.nota-ahorro {
+  margin-top: 5px; padding: 3px 4px; text-align: center;
+  border: 1px dashed #000; font-size: 9.5px; font-weight: 700; color: #000;
+}
+.nota-pie { text-align: center; font-size: 8px; margin-top: 6px; color: #555; }
+
+
+/* Midiendo el ticket: la nota se acomoda como en el rollo, fuera de la vista */
+body.midiendo-nota .print-nota-wrapper {
+  display: grid !important; grid-template-columns: 1fr; position: absolute; left: -10000px; top: 0;
+  width: var(--rollo-ancho, 48mm); height: auto; visibility: hidden; background: #fff;
+}
+/* Papel blanco: el gris del sistema salía impreso */
+@media print {
+  html:has(body.print-nota), body.print-nota,
+  html:has(body.print-caja), body.print-caja,
+  html:has(body.print-folio), body.print-folio { background: #fff !important; }
 }
 
 /* ============ STEPPER ============ */
