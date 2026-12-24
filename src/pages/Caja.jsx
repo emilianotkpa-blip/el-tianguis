@@ -17,17 +17,20 @@ import { soloProductos, soloDescuentos, sumaDescuentos } from "../promos"
 import { SUCURSALES } from "../data"
 import { coincide } from "../buscar"
 import { imprimirNota as imprimirNotaRollo } from "../impresion"
+import SaleDe from "../components/SaleDe"
+import EntregasPendientes from "../components/EntregasPendientes"
 
 // Más cambio que esto no se da en mostrador: es un error de captura
 const CAMBIO_MAXIMO = 5000
 
-const METODOS = ["Efectivo", "Tarjeta", "Transferencia", "Crédito 8d", "Crédito 15d"]
+const METODOS = ["Efectivo", "Tarjeta", "Transferencia", "Vale", "Crédito 8d", "Crédito 15d"]
 // Cómo se ve cada forma de pago en el cobro. Las tres de todos los días van
 // grandes; el crédito queda al final, más chico, porque casi no se usa.
 const METODO_UI = {
   "Efectivo":      { icono: "money",    corto: "Efectivo" },
   "Tarjeta":       { icono: "card",     corto: "Tarjeta" },
   "Transferencia": { icono: "transfer", corto: "Transferencia" },
+  "Vale":          { icono: "receipt",  corto: "Vale de cambio", chico: true },
   "Crédito 8d":    { icono: "credit",   corto: "Crédito 8 días", chico: true },
   "Crédito 15d":   { icono: "credit",   corto: "Crédito 15 días", chico: true },
 }
@@ -67,6 +70,8 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
     } catch { return [{ metodo: "Efectivo", monto: String(nota.Total ?? 0) }] }
   })
   const [folioTerminal, setFolioTerminal] = useState("")
+  const sucNota = String(nota.Sucursal ?? "centro").toLowerCase()
+  const [surte, setSurte] = useState(sucNota)
   const [saving, setSaving]   = useState(false)
   const [cobradaLocal, setCobradaLocal] = useState(null)
   const [notaImpresa, setNotaImpresa] = useState(false)
@@ -147,11 +152,15 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
     if (cambio > CAMBIO_MAXIMO) {
       return addToast({ kind: "err", msg: `El cambio sería ${fmtMoney(cambio)}: revisa lo recibido, parece que se escaneó un código en el pago` })
     }
+    if (pagos.some(p => p.metodo === "Vale" && !String(p.vale ?? "").trim())) {
+      return addToast({ kind: "err", msg: "Escribe el código del vale (viene en la devolución, p. ej. V-F-2026-0120-1)" })
+    }
     setSaving(true)
     try {
       await cobrarNota(nota.Id, {
-        pagos: pagos.map(p => ({ metodo: p.metodo, monto: parseFloat(p.monto) || 0 })),
+        pagos: pagos.map(p => ({ metodo: p.metodo, monto: parseFloat(p.monto) || 0, ...(p.metodo === "Vale" ? { vale: String(p.vale ?? "").trim() } : {}) })),
         sucursal: nota.Sucursal,
+        surte: surte !== sucNota ? surte : undefined,
         folioTerminal: folioTerminal || undefined,
         forzar,
         forzadoPor: forzar ? (user?.name ?? "sin identificar") : undefined,
@@ -359,8 +368,14 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
                             </button>
                           )}
                         </div>
+                        {p.metodo === "Vale" && (
+                          <input className="cp-vale" value={p.vale ?? ""} autoComplete="off" name={`vale-${i}`}
+                            onChange={e => setPagoField(i, "vale", e.target.value.toUpperCase())}
+                            placeholder="Código del vale (V-F-2026-0120-1) · se usa completo, sin cambio" aria-label="Código del vale de cambio" />
+                        )}
                       </div>
                     ))}
+                    <SaleDe sucursal={sucNota} valor={surte} onChange={setSurte} />
                     <button className="btn btn-default btn-sm" onClick={addPago}>
                       <Icon name="plus" size={12} /> Agregar forma de pago <span className="kbd">+</span>
                     </button>
@@ -949,6 +964,8 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
             <button className="btn btn-wine btn-sm" onClick={onAbrirCaja}><Icon name="lockOpen" size={14} /> Abrir caja</button>
           </div>
         )}
+
+        {vista === "cola" && !sinSucursal && <EntregasPendientes sucursal={sucursalActiva} user={user} addToast={addToast} />}
 
         {/* ── Vista Historial ────────────────────────── */}
         {vista === "historial" && (

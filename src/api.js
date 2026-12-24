@@ -173,6 +173,12 @@ export const deleteDeposito  = (id)    => apiFetch(`/api/depositos/${id}`, { met
 
 // Personas del equipo, para sugerir quién llevó un depósito
 export const getEquipoLista  = ()      => apiFetch("/api/equipo/lista")
+// Devoluciones y cambios (hasta 15 días, con autorización)
+export const buscarNotaDevolucion = (folio) => apiFetch(`/api/devoluciones/nota?folio=${encodeURIComponent(folio)}`)
+export const registrarDevolucion  = (b)     => apiFetch("/api/devoluciones", json(b))
+// Cobrado en una sucursal, surtido desde otra
+export const getEntregas      = (sucursal, todas = false) => apiFetch(`/api/entregas?sucursal=${encodeURIComponent(sucursal ?? "")}${todas ? "&todas=1" : ""}`)
+export const marcarEntregada  = (id, b = {}) => apiFetch(`/api/entregas/${id}`, patch(b))
 export const getEquipo       = ()      => apiFetch("/api/equipo")
 export const editarEquipo    = (id, cambios) => apiFetch(`/api/equipo/${id}`, patch(cambios))
 

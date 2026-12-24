@@ -36,6 +36,11 @@ export const esAdmin = (user) => nivelDe(user?.rol) >= NIVEL_ROL.admin
 export const editaPreciosPorNivel = (user) => puedeVer(user, "gerente")
 export const puedeEditarPrecios   = (user) => editaPreciosPorNivel(user) || Boolean(user?.editaPrecios)
 
+// Autorizar devoluciones y cambios (con su contraseña): gerencia (nivel 3) y
+// dirección por su nivel; a alguien más se lo da dirección desde Equipo.
+export const autorizaDevolucionesPorNivel = (user) => puedeVer(user, "gerente")
+export const puedeAutorizarDevoluciones   = (user) => autorizaDevolucionesPorNivel(user) || Boolean(user?.autorizaDevoluciones)
+
 // Dirección no trabaja "desde" una sucursal: ve el negocio completo. Entra sin
 // que se le pregunte nada y las listas le salen de las tres. Para OPERAR
 // —vender, cobrar, mover inventario— sí hace falta una concreta, y ahí cada

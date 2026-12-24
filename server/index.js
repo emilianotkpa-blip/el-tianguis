@@ -8,7 +8,7 @@ import { ReadlineParser } from "@serialport/parser-readline"
 import { execFile } from "child_process"
 import { writeFileSync, unlinkSync } from "fs"
 import { tmpdir } from "os"
-import { nivelDe, NIVEL_ROL, depositoVisible, puedeOperarEn, normalizaSucursal, puedeEditarPrecios } from "../shared/roles.js"
+import { nivelDe, NIVEL_ROL, depositoVisible, puedeOperarEn, normalizaSucursal, puedeEditarPrecios, puedeAutorizarDevoluciones } from "../shared/roles.js"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -784,6 +784,8 @@ const usuarioPublico = (fila, email) => ({
   sucursalFija: fila?.SucursalFija === true || fila?.SucursalFija === 1,
   // Permiso de cambiar precios dado a mano por dirección (además del nivel)
   editaPrecios: fila?.EditaPrecios === true || fila?.EditaPrecios === 1,
+  // Permiso de autorizar devoluciones dado a mano por dirección
+  autorizaDevoluciones: fila?.AutorizaDevoluciones === true || fila?.AutorizaDevoluciones === 1,
 })
 
 // Una entrega la firma quien la recibe, que no es necesariamente quien tiene
@@ -2191,7 +2193,8 @@ app.get("/api/equipo/lista", async (req, res) => {
     const rows = await nocoGet(T.equipo, "&sort=Nombre")
     res.json(rows
       .filter(u => u.Activo !== false && u.Activo !== 0)
-      .map(u => ({ nombre: u.Nombre, sucursal: u.Sucursal, rol: u.Rol }))
+      .map(u => ({ nombre: u.Nombre, sucursal: u.Sucursal, rol: u.Rol,
+        autorizaDevoluciones: puedeAutorizarDevoluciones({ rol: u.Rol, autorizaDevoluciones: u.AutorizaDevoluciones === true || u.AutorizaDevoluciones === 1 }) }))
     )
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
@@ -2207,6 +2210,7 @@ app.get("/api/equipo", exigeNivel("directivo"), async (req, res) => {
       rol: u.Rol ?? "", puesto: u.Puesto ?? "", sucursal: u.Sucursal ?? "",
       sucursalFija: u.SucursalFija === true || u.SucursalFija === 1,
       editaPrecios: u.EditaPrecios === true || u.EditaPrecios === 1,
+      autorizaDevoluciones: u.AutorizaDevoluciones === true || u.AutorizaDevoluciones === 1,
       activo: u.Activo !== false && u.Activo !== 0,
     })))
   } catch (err) { res.status(500).json({ error: err.message }) }
@@ -2284,6 +2288,12 @@ app.patch("/api/equipo/:id", exigeNivel("directivo"), async (req, res) => {
       return res.status(500).json({ error: "No se pudo preparar el permiso de precios en NocoDB (falta la columna EditaPrecios)" })
     }
     campos.EditaPrecios = req.body.editaPrecios === true
+  }
+  if (req.body?.autorizaDevoluciones !== undefined) {
+    if (!(await asegurarColumna(T.equipo, "AutorizaDevoluciones", "Checkbox"))) {
+      return res.status(500).json({ error: "No se pudo preparar el permiso de devoluciones en NocoDB (falta la columna AutorizaDevoluciones)" })
+    }
+    campos.AutorizaDevoluciones = req.body.autorizaDevoluciones === true
   }
 
   // Un candado sin sucursal deja a esa persona sin poder entrar: o se fija a
@@ -2964,7 +2974,7 @@ app.patch("/api/caja/:id/editar", async (req, res) => {
 
 // Cobrar nota: marcar como pagada y decrementar stock
 app.patch("/api/caja/:id/cobrar", exigeSucursal(), async (req, res) => {
-  const { pagos, sucursal, forzar, forzadoPor } = req.body
+  const { pagos, sucursal, forzar, forzadoPor, surte } = req.body
   try {
     // Fetch the nota to get items
     const notas = await nocoGet(T.ventas, `&where=(Id,eq,${parseInt(req.params.id)})`)
@@ -2972,7 +2982,25 @@ app.patch("/api/caja/:id/cobrar", exigeSucursal(), async (req, res) => {
     const nota  = notas[0]
     const items = JSON.parse(nota.Items_JSON || "[]")
     const suc   = (sucursal ?? nota.Sucursal ?? "centro").toLowerCase()
-    const campo = suc.includes("repostero") ? "Repostero" : suc.includes("bodega") ? "Bodega" : "Centro"
+    // "Sale de": se cobra aquí (el dinero entra a esta caja) pero la mercancía
+    // la surte otra sucursal, que la tiene más a la mano. El inventario se
+    // descuenta allá y allá le aparece como entrega pendiente.
+    const sucSurte = normalizaSucursal(surte) || normalizaSucursal(suc) || "centro"
+    const otraSurte = sucSurte !== (normalizaSucursal(suc) || "centro")
+    const campo = columnaSucursal(sucSurte)
+
+    // Vales de cambio: se revisan antes de tocar nada
+    const vales = (Array.isArray(pagos) ? pagos : []).filter(p => String(p?.metodo) === "Vale")
+    const usoVales = []
+    for (const p of vales) {
+      const r = await revisarVale(p.vale, Number(p.monto) || 0)
+      if (r.error) return res.status(400).json({ error: r.error })
+      usoVales.push(r)
+    }
+    const totalVales = vales.reduce((s, p) => s + (Number(p.monto) || 0), 0)
+    if (totalVales > (Number(nota.Total) || 0) + 0.005) {
+      return res.status(400).json({ error: "El vale de cambio no puede ser mayor que la nueva compra: no se da cambio de un vale" })
+    }
 
     // Las líneas de descuento viajan en el mismo array pero no son productos.
     // Las líneas de producto sin código ("libre") se cobran, pero no son del
@@ -2990,6 +3018,11 @@ app.patch("/api/caja/:id/cobrar", exigeSucursal(), async (req, res) => {
 
     for (const item of productos) {
       await descontarNiveles(item, campo)
+    }
+    for (const u of usoVales) await marcarValeUsado(u, nota.Folio)
+    if (otraSurte && await asegurarColumna(T.ventas, "SurteDesde", "SingleLineText") && await asegurarColumna(T.ventas, "Entrega", "LongText")) {
+      await nocoPatch(T.ventas, { Id: nota.Id, SurteDesde: sucSurte,
+        Entrega: JSON.stringify({ estado: "pendiente", cobradaEn: normalizaSucursal(suc), desde: new Date().toISOString() }) })
     }
 
     // Cobrar con faltante no se pierde: queda escrito en la nota quién lo
@@ -3009,6 +3042,215 @@ app.patch("/api/caja/:id/cobrar", exigeSucursal(), async (req, res) => {
       ...(marca ? { Observaciones: [nota.Observaciones, marca].filter(Boolean).join(" ") } : {}),
     })
     res.json({ ok: true, faltantes: faltan })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── Devoluciones y cambios ────────────────────────────
+// Un ticket cobrado se puede devolver hasta 15 días después, por producto y
+// cantidad. Siempre lo autoriza con su contraseña alguien de gerencia para
+// arriba o a quien dirección le dio el permiso. Dos formas:
+//   · dinero: regresa la mercancía y el efectivo sale de la caja de la
+//     sucursal donde se devuelve (queda como gasto del turno, así cuadra el
+//     corte). Con tarjeta o transferencia se anota y se devuelve por fuera.
+//   · cambio: regresa la mercancía y queda un vale por ese monto para pagar
+//     otros productos del mismo precio o mayor (de un vale no se da cambio).
+// Todo queda en la columna Devoluciones de la nota, que nunca se borra.
+const DIAS_DEVOLUCION = 15
+const devolucionesDe = (n) => { const v = jsonDe(n?.Devoluciones, []); return Array.isArray(v) ? v : [] }
+const lineasProducto = (items) => items.map((it, idx) => ({ it, idx })).filter(({ it }) => it && it.tipo !== "descuento")
+// Lo que ya se devolvió de cada línea
+const devueltoPorLinea = (n) => {
+  const m = {}
+  for (const d of devolucionesDe(n)) for (const l of d.lineas ?? []) m[l.idx] = (m[l.idx] ?? 0) + (Number(l.qty) || 0)
+  return m
+}
+// El total cobrado ya trae descuentos e IVA: lo que se regresa de una línea
+// es su parte proporcional del total, no su precio de lista.
+function valorPorLinea(nota, items) {
+  const lineas = lineasProducto(items)
+  const bruto = lineas.reduce((s, { it }) => s + (Number(it.precio) || 0) * (Number(it.qty) || 0), 0)
+  const factor = bruto > 0 ? (Number(nota.Total) || 0) / bruto : 0
+  return (it) => (Number(it.precio) || 0) * factor
+}
+const diasDesde = (iso) => Math.floor((Date.now() - Date.parse(iso || 0)) / 86400e3)
+
+async function regresarStock(item, qty, campo, detalle) {
+  const sku = parseInt(item?.sku, 10)
+  if (!sku || esLibre(item)) return
+  const rows = await nocoGet(T.stock, `&where=(Producto_Codigo,eq,${sku})`)
+  if (!rows.length) return
+  const row = rows[0]
+  const base = qty * (Number(item.factor ?? item.piezasPorUnidad) || 1)
+  let niveles = { centro: {}, repostero: {}, bodega: {} }
+  try { if (row.StockNiveles) niveles = JSON.parse(row.StockNiveles) } catch {}
+  const k = campo.toLowerCase()
+  const NIVEL_KEY = { paquete: "paq", bulto: "caja", caja: "caja", pieza: "pieza" }
+  const nivelId = NIVEL_KEY[item.nivel] ?? item.nivel ?? "pieza"
+  niveles[k] = { ...(niveles[k] ?? {}) }
+  niveles[k][nivelId] = (niveles[k][nivelId] ?? 0) + qty
+  await nocoPatch(T.stock, { Id: row.Id, [campo]: (row[campo] ?? 0) + base, Total: (row.Total ?? 0) + base, StockNiveles: JSON.stringify(niveles) })
+  await nocoPost(T.movimientos, {
+    Fecha: fechaNegocio(), Tipo: "Entrada", Producto_Codigo: sku, Descripcion: item.name ?? item.nombre ?? "",
+    Sucursal: k, Cantidad: base, Observaciones: detalle,
+  }).catch(() => {})
+}
+
+// Un vale es "V-<folio>-<n>": la n-ésima devolución de esa nota
+const partesVale = (codigo) => {
+  const m = String(codigo ?? "").trim().toUpperCase().match(/^V-(.+)-(\d+)$/)
+  return m ? { folio: m[1], n: parseInt(m[2], 10) } : null
+}
+async function revisarVale(codigo, monto) {
+  const p = partesVale(codigo)
+  if (!p) return { error: "Escribe el código del vale (por ejemplo V-F-2026-0120-1)" }
+  const [n] = await nocoGet(T.ventas, `&where=(Folio,eq,${p.folio})&limit=1`)
+  const d = n && devolucionesDe(n)[p.n - 1]
+  if (!d || d.modo !== "cambio" || !d.vale) return { error: `No encontré el vale ${codigo}` }
+  if (d.vale.usadoEn) return { error: `El vale ${codigo} ya se usó en ${d.vale.usadoEn}` }
+  if (diasDesde(d.momento) > DIAS_DEVOLUCION) return { error: `El vale ${codigo} ya venció (${DIAS_DEVOLUCION} días)` }
+  if (Math.abs((Number(d.vale.monto) || 0) - monto) > 0.005) {
+    return { error: `El vale ${codigo} es por ${pesos(d.vale.monto)}: se usa completo, en una compra del mismo precio o mayor` }
+  }
+  return { nota: n, idx: p.n - 1 }
+}
+async function marcarValeUsado({ nota, idx }, folioNuevo) {
+  const lista = devolucionesDe(nota)
+  lista[idx] = { ...lista[idx], vale: { ...lista[idx].vale, usadoEn: folioNuevo, usadoMomento: new Date().toISOString() } }
+  await nocoPatch(T.ventas, { Id: nota.Id, Devoluciones: JSON.stringify(lista) })
+}
+
+// Buscar el ticket por folio (o escaneando su código)
+app.get("/api/devoluciones/nota", exigeNivel("cajero"), async (req, res) => {
+  const folio = String(req.query.folio ?? "").trim().toUpperCase()
+  if (!folio) return res.status(400).json({ error: "Escribe o escanea el folio del ticket" })
+  try {
+    const [n] = await nocoGet(T.ventas, `&where=(Folio,eq,${folio})&limit=1`)
+    if (!n) return res.status(404).json({ error: `No encontré el ticket ${folio}` })
+    if (n.EstadoNota !== "pagada") return res.status(400).json({ error: `El ticket ${folio} no está cobrado (${n.EstadoNota})` })
+    const items = jsonDe(n.Items_JSON, [])
+    const valor = valorPorLinea(n, items)
+    const devuelto = devueltoPorLinea(n)
+    const dias = diasDesde(n.FechaPago || n.CreatedAt)
+    res.json({
+      id: n.Id, folio: n.Folio, sucursal: n.Sucursal, cliente: n.Cliente, vendedor: n.Vendedor,
+      fechaPago: n.FechaPago || n.CreatedAt, dias, vencido: dias > DIAS_DEVOLUCION, diasMax: DIAS_DEVOLUCION,
+      total: Number(n.Total) || 0, pagos: jsonDe(n.Pagos_JSON, []),
+      lineas: lineasProducto(items).map(({ it, idx }) => ({
+        idx, sku: it.sku, nombre: it.name ?? it.nombre, presLabel: it.presLabel ?? "",
+        qty: Number(it.qty) || 0, devuelto: devuelto[idx] ?? 0, precio: dinero(valor(it)),
+      })),
+      devoluciones: devolucionesDe(n),
+    })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.post("/api/devoluciones", exigeNivel("cajero"), exigeSucursal(), async (req, res) => {
+  const { notaId, lineas, modo, metodo, motivo, autoriza } = req.body ?? {}
+  const sucursal = sucursalDe(req)
+  if (!sucursal) return res.status(400).json({ error: "Elige en qué sucursal se recibe la devolución" })
+  if (!["dinero", "cambio"].includes(modo)) return res.status(400).json({ error: "Elige si se regresa el dinero o es un cambio" })
+  const razon = String(motivo ?? "").replace(/\s+/g, " ").trim().slice(0, 160)
+  if (razon.length < 3) return res.status(400).json({ error: "Escribe el motivo de la devolución" })
+  try {
+    // Autorización: contraseña de alguien que puede autorizar
+    const v = await verificarPersona(autoriza?.nombre, autoriza?.contrasena)
+    if (!v.ok) return rechazoDeVerificacion(res, v)
+    const puede = puedeAutorizarDevoluciones({ rol: v.fila.Rol, autorizaDevoluciones: v.fila.AutorizaDevoluciones === true || v.fila.AutorizaDevoluciones === 1 })
+    if (!puede) return res.status(403).json({ error: `${v.fila.Nombre} no puede autorizar devoluciones: lo hace gerencia, dirección o quien tenga el permiso` })
+
+    const [n] = await nocoGet(T.ventas, `&where=(Id,eq,${parseInt(notaId, 10)})&limit=1`)
+    if (!n) return res.status(404).json({ error: "No encontré el ticket" })
+    if (n.EstadoNota !== "pagada") return res.status(400).json({ error: "Ese ticket no está cobrado" })
+    const dias = diasDesde(n.FechaPago || n.CreatedAt)
+    if (dias > DIAS_DEVOLUCION) return res.status(400).json({ error: `Ese ticket tiene ${dias} días: las devoluciones son hasta ${DIAS_DEVOLUCION}` })
+
+    const items = jsonDe(n.Items_JSON, [])
+    const valor = valorPorLinea(n, items)
+    const devuelto = devueltoPorLinea(n)
+    const elegidas = []
+    for (const l of Array.isArray(lineas) ? lineas : []) {
+      const idx = parseInt(l?.idx, 10), qty = Math.round((Number(l?.qty) || 0) * 1000) / 1000
+      const it = items[idx]
+      if (!it || it.tipo === "descuento" || !(qty > 0)) continue
+      const queda = (Number(it.qty) || 0) - (devuelto[idx] ?? 0)
+      if (qty > queda + 1e-9) return res.status(400).json({ error: `De «${it.name ?? it.nombre}» solo quedan ${queda} por devolver` })
+      elegidas.push({ idx, it, qty })
+    }
+    if (!elegidas.length) return res.status(400).json({ error: "Elige qué productos se devuelven" })
+
+    const monto = dinero(elegidas.reduce((s, { it, qty }) => s + valor(it) * qty, 0))
+    const lista = devolucionesDe(n)
+    const numero = lista.length + 1
+    const campo = columnaSucursal(sucursal)
+    // Todo lo que puede decir que no, antes de mover inventario o dinero
+    const metodoDev = ["Efectivo", "Tarjeta", "Transferencia"].includes(metodo) ? metodo : "Efectivo"
+    const turno = modo === "dinero" && metodoDev === "Efectivo" ? await turnoActual(sucursal) : null
+    if (modo === "dinero" && metodoDev === "Efectivo" && !turno) {
+      return res.status(400).json({ error: "Para regresar efectivo la caja de esta sucursal tiene que estar abierta" })
+    }
+    if (!(await asegurarColumna(T.ventas, "Devoluciones", "LongText"))) {
+      return res.status(500).json({ error: "No se pudo preparar la columna Devoluciones en NocoDB" })
+    }
+    for (const { it, qty } of elegidas) await regresarStock(it, qty, campo, `Devolución ${n.Folio}`)
+
+    const quien = quienEsCaja(req)
+    const registro = {
+      numero, momento: new Date().toISOString(), fecha: fechaNegocio(), hora: horaNegocio(),
+      sucursal, por: quien.nombre, autorizo: v.fila.Nombre, motivo: razon, modo, monto,
+      lineas: elegidas.map(({ idx, it, qty }) => ({ idx, sku: it.sku, nombre: it.name ?? it.nombre, presLabel: it.presLabel ?? "", qty, monto: dinero(valor(it) * qty) })),
+    }
+    if (modo === "dinero") {
+      registro.metodo = metodoDev
+      if (metodoDev === "Efectivo") {
+        // Sale del cajón de esta sucursal: como gasto del turno abierto
+        const id = await tablaCaja("gastos")
+        const g = await nocoPost(id, {
+          TurnoId: turno.Id, Sucursal: sucursal, Fecha: fechaNegocio(), Hora: new Date().toISOString(),
+          Concepto: `Devolución ${n.Folio}`, Detalle: `${razon} · autorizó ${v.fila.Nombre}`.slice(0, 140),
+          Monto: monto, Por: quien.nombre, PorEmail: quien.email, Anulado: false,
+        })
+        registro.gastoId = g.Id
+      }
+    } else {
+      registro.vale = { codigo: `V-${n.Folio}-${numero}`, monto }
+    }
+    lista.push(registro)
+    await nocoPatch(T.ventas, { Id: n.Id, Devoluciones: JSON.stringify(lista) })
+    console.log(`Devolución ${n.Folio} #${numero} · ${modo} ${pesos(monto)} · ${sucursal} · autorizó ${v.fila.Nombre}`)
+    res.json({ ok: true, devolucion: registro })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── Entregas desde otra sucursal ──────────────────────
+// Se cobró en una sucursal y la mercancía sale de otra: a la que surte le
+// aparece aquí hasta que marca que ya se entregó.
+app.get("/api/entregas", exigeNivel("vendedor"), async (req, res) => {
+  const sucursal = normalizaSucursal(req.query.sucursal)
+  try {
+    if (!(await asegurarColumna(T.ventas, "SurteDesde", "SingleLineText"))) return res.json([])
+    const filas = await nocoGet(T.ventas, sucursal ? `&where=(SurteDesde,eq,${sucursal})&sort=-Id&limit=200` : "&where=(SurteDesde,isnotblank)&sort=-Id&limit=200")
+    const todas = req.query.todas === "1"
+    res.json(filas
+      .map(n => ({ id: n.Id, folio: n.Folio, cliente: n.Cliente, cobradaEn: n.Sucursal, surte: n.SurteDesde,
+        total: Number(n.Total) || 0, fechaPago: n.FechaPago, observaciones: n.Observaciones ?? "",
+        items: jsonDe(n.Items_JSON, []).filter(i => i && i.tipo !== "descuento").map(i => ({ nombre: i.name ?? i.nombre, presLabel: i.presLabel ?? "", qty: i.qty })),
+        entrega: jsonDe(n.Entrega, {}) }))
+      .filter(e => todas || e.entrega?.estado === "pendiente"))
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.patch("/api/entregas/:id", exigeNivel("vendedor"), async (req, res) => {
+  const id = parseInt(req.params.id, 10)
+  try {
+    const [n] = await nocoGet(T.ventas, `&where=(Id,eq,${id})&limit=1`)
+    if (!n) return res.status(404).json({ error: "No encontré la nota" })
+    const e = jsonDe(n.Entrega, {})
+    if (e.estado === "entregada") return res.json({ ok: true, entrega: e })
+    const quien = quienEsCaja(req)
+    const lleva = String(req.body?.lleva ?? "").replace(/\s+/g, " ").trim().slice(0, 80)
+    const nueva = { ...e, estado: "entregada", entrego: quien.nombre, lleva, hasta: new Date().toISOString(), hora: horaNegocio(), fecha: fechaNegocio() }
+    await nocoPatch(T.ventas, { Id: id, Entrega: JSON.stringify(nueva) })
+    res.json({ ok: true, entrega: nueva })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 

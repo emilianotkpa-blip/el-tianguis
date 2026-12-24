@@ -12,12 +12,13 @@ import { fmtMoney, todayISO, precioMenudeo, horaLocal } from "../utils"
 import { evaluarPromos } from "../promos"
 import { coincide } from "../buscar"
 import { imprimirNota as imprimirNotaRollo } from "../impresion"
+import SaleDe from "../components/SaleDe"
 
 // Más cambio que esto no se da en mostrador: es un error de captura
 const CAMBIO_MAXIMO = 5000
 
-const METODOS = ["Efectivo", "Tarjeta", "Transferencia"]
-const ICONO_METODO = { Efectivo: "money", Tarjeta: "card", Transferencia: "transfer" }
+const METODOS = ["Efectivo", "Tarjeta", "Transferencia", "Vale"]
+const ICONO_METODO = { Efectivo: "money", Tarjeta: "card", Transferencia: "transfer", Vale: "receipt" }
 
 // Venta rápida: el mostrador cobra sin pasar por el flujo de tres pasos.
 // Escanea o toca, cobra e imprime el ticket en la misma pantalla.
@@ -51,6 +52,9 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   }, [user?.email])
 
   const suc = (sucursal || "centro").toLowerCase()
+  // De qué sucursal sale la mercancía (el dinero entra aquí de todos modos)
+  const [surte, setSurte] = useState(suc)
+  useEffect(() => { setSurte(suc) }, [suc])
 
   useEffect(() => {
     getCatalogo()
@@ -300,10 +304,14 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
       // Sin montos capturados se cobra todo con la primera forma elegida;
       // con reparto, cada línea va como la capturó el cajero
       const pagosPayload = sinCapturar
-        ? [{ metodo: pagos[0].metodo, monto: total }]
+        ? [{ metodo: pagos[0].metodo, monto: total, ...(pagos[0].metodo === "Vale" ? { vale: String(pagos[0].vale ?? "").trim() } : {}) }]
         : pagos
             .filter(pg => (parseFloat(pg.monto) || 0) > 0)
-            .map(pg => ({ metodo: pg.metodo, monto: parseFloat(pg.monto) }))
+            .map(pg => ({ metodo: pg.metodo, monto: parseFloat(pg.monto), ...(pg.metodo === "Vale" ? { vale: String(pg.vale ?? "").trim() } : {}) }))
+      if (pagosPayload.some(p => p.metodo === "Vale" && !p.vale)) {
+        setCobrando(false)
+        return addToast({ kind: "err", msg: "Escribe el código del vale (viene en la devolución, p. ej. V-F-2026-0120-1)" })
+      }
 
       // Mismo camino que el flujo largo: se crea la nota y se cobra
       const nota = await postNota({
@@ -316,6 +324,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
         pagos: pagosPayload,
         sucursal: suc,
         folioTerminal: folioTerminal.trim() || undefined,
+        surte: surte !== suc ? surte : undefined,
       })
 
       setCobrada({
@@ -565,8 +574,17 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                         <Icon name="x" size={12} />
                       </button>
                     )}
+                    {pg.metodo === "Vale" && (
+                      <input className="vr-vale" value={pg.vale ?? ""} autoComplete="off" name={`vale-${i}`}
+                        onChange={e => setPagoField(i, "vale", e.target.value.toUpperCase())}
+                        placeholder="Código del vale (V-F-2026-0120-1)" aria-label="Código del vale de cambio" />
+                    )}
                   </div>
                 ))}
+                {pagos.some(p => p.metodo === "Vale") && (
+                  <div className="muted" style={{ fontSize: "var(--fs-xs)" }}>El vale se usa completo y no da cambio: la compra tiene que ser del mismo precio o mayor.</div>
+                )}
+                <SaleDe sucursal={suc} valor={surte} onChange={setSurte} />
 
                 <div className="vr-pagos-pie">
                   <button className="btn btn-default btn-sm" onClick={addPago} disabled={!cart.length}>

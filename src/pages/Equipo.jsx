@@ -3,7 +3,7 @@ import Icon from "../components/Icon"
 import Select from "../components/Select"
 import { getEquipo, editarEquipo } from "../api"
 import { SUCURSALES } from "../data"
-import { nivelDe, puedeElegirSucursal, necesitaSucursalAsignada, editaPreciosPorNivel } from "../../shared/roles"
+import { nivelDe, puedeElegirSucursal, necesitaSucursalAsignada, editaPreciosPorNivel, autorizaDevolucionesPorNivel } from "../../shared/roles"
 
 // Dirección asigna aquí dónde trabaja cada quien. El rol no se toca desde el
 // panel a propósito: desde aquí cualquiera con nivel de dirección podría
@@ -68,6 +68,13 @@ export default function EquipoPage({ addToast }) {
         : `${p.nombre} ahora puede cambiar precios en Ventas`)
   }
 
+  const cambiarDevoluciones = (p) => {
+    guardar(p, { autorizaDevoluciones: !p.autorizaDevoluciones },
+      p.autorizaDevoluciones
+        ? `${p.nombre} ya no puede autorizar devoluciones`
+        : `${p.nombre} ahora puede autorizar devoluciones con su contraseña`)
+  }
+
   return (
     <div className="page">
       <div className="page-header">
@@ -85,13 +92,13 @@ export default function EquipoPage({ addToast }) {
           <table className="table tarjetas-movil tabla-equipo">
             <thead>
               <tr>
-                <th>Nombre</th><th>Rol</th><th>Sucursal</th><th style={{ width: 150 }}>¿Puede cambiarla?</th><th style={{ width: 160 }}>¿Cambia precios?</th>
+                <th>Nombre</th><th>Rol</th><th>Sucursal</th><th style={{ width: 150 }}>¿Puede cambiarla?</th><th style={{ width: 160 }}>¿Cambia precios?</th><th style={{ width: 170 }}>¿Autoriza devoluciones?</th>
               </tr>
             </thead>
             <tbody>
-              {loading && <tr><td colSpan={5} className="muted" style={{ padding: 20 }}>Cargando…</td></tr>}
+              {loading && <tr><td colSpan={6} className="muted" style={{ padding: 20 }}>Cargando…</td></tr>}
               {!loading && gente.length === 0 && (
-                <tr><td colSpan={5} className="muted" style={{ padding: 20 }}>No hay nadie dado de alta.</td></tr>
+                <tr><td colSpan={6} className="muted" style={{ padding: 20 }}>No hay nadie dado de alta.</td></tr>
               )}
               {gente.map(p => {
                 const nivel = nivelDe(p.rol)
@@ -168,6 +175,23 @@ export default function EquipoPage({ addToast }) {
                         </button>
                       )}
                     </td>
+                    <td data-label="¿Autoriza devoluciones?">
+                      {autorizaDevolucionesPorNivel({ rol: p.rol }) ? (
+                        <span className="eq-fijo"><Icon name="check" size={12} /> Sí, por su nivel</span>
+                      ) : (
+                        <button
+                          className={"eq-candado" + (p.autorizaDevoluciones ? " permitido" : "")}
+                          onClick={() => cambiarDevoluciones(p)}
+                          disabled={guardando === p.id}
+                          title={p.autorizaDevoluciones
+                            ? "Quitarle el permiso de autorizar devoluciones"
+                            : "Darle permiso de autorizar devoluciones y cambios con su contraseña"}
+                        >
+                          <Icon name={p.autorizaDevoluciones ? "check" : "lock"} size={12} />
+                          {p.autorizaDevoluciones ? "Sí, con permiso" : "No · dar permiso"}
+                        </button>
+                      )}
+                    </td>
                   </tr>
                 )
               })}
@@ -182,7 +206,8 @@ export default function EquipoPage({ addToast }) {
         dejará de poder cambiarla — se abre cuando haga falta moverlo. De nivel 2 para abajo la
         sucursal siempre la asigna dirección, y sin ella no pueden entrar al panel. El rol se cambia
         en NocoDB, no desde aquí. Los precios los cambian gerencia y dirección; a alguien más se le
-        puede dar el permiso en la última columna, sin subirle el rol, y quitárselo cuando ya no haga falta.
+        puede dar el permiso en esa columna, sin subirle el rol, y quitárselo cuando ya no haga falta.
+        Lo mismo con las devoluciones: las autorizan con su contraseña gerencia y dirección, y quien tenga el permiso.
       </p>
     </div>
   )

@@ -11,6 +11,7 @@ import { SUCURSALES } from "../data"
 import { coincide } from "../buscar"
 import { puedeVer } from "../../shared/roles"
 import { imprimirNota as imprimirNotaRollo } from "../impresion"
+import DevolucionModal from "./DevolucionModal"
 
 const EASE_OUT = [0.22, 1, 0.36, 1]
 const TZ = "America/Merida"
@@ -58,6 +59,8 @@ export default function HistorialVentas({ user, sucursalActiva, addToast, getIte
   const [sel, setSel] = useState(null)
   const [abierto, setAbierto] = useState(null)         // fila del resumen por día
   const [reimprimir, setReimprimir] = useState(null)
+  const [devolver, setDevolver] = useState(false)
+  const sucOperar = sucursalActiva && sucursalActiva !== "todas" ? sucursalActiva : null
 
   const elegirPeriodo = (id) => {
     setPeriodo(id)
@@ -176,7 +179,14 @@ export default function HistorialVentas({ user, sucursalActiva, addToast, getIte
           </div>
         )}
         {!enCalendario && <button className="btn btn-default btn-sm" onClick={cargar}><Icon name="refresh" size={13} /> Actualizar</button>}
+        <button className="btn btn-wine btn-sm" disabled={!sucOperar}
+          title={sucOperar ? "Devolver o cambiar productos de un ticket (hasta 15 días)" : "Elige una sucursal para recibir la devolución"}
+          onClick={() => setDevolver(true)}>
+          <Icon name="refresh" size={13} /> Devolución o cambio
+        </button>
       </div>
+      {devolver && <DevolucionModal sucursal={sucOperar} user={user} addToast={addToast}
+        onClose={() => { setDevolver(false); cargar() }} />}
 
       {/* ── Resumen por día (dirección) ── */}
       {modo === "dias" ? (
