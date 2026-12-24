@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import Icon from "./Icon"
+import CampoFirma from "./CampoFirma"
 import TicketCaja, { imprimirTicketCaja, filasBilletes } from "./TicketCaja"
 import { Amanecer } from "./AperturaCaja"
 import ElegirPersona from "./ElegirPersona"
@@ -95,6 +96,8 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
   const [entregando, setEntregando] = useState(false)
   const [recibe, setRecibe] = useState("")
   const [pass, setPass] = useState("")
+  // Una firma no se reutiliza: al cambiar quién firma o qué se hace, va vacía
+  useEffect(() => { setPass("") }, [entregando, recibe, c?.tipo, c?.quien])
   const [err, setErr] = useState("")
   const [preguntaCancelar, setPreguntaCancelar] = useState(false)
   const [cancelando, setCancelando] = useState(false)
@@ -392,11 +395,11 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
                     <div className="ct-sec-titulo"><span>¿Quién recibe la caja?</span></div>
                     <ElegirPersona value={recibe} onChange={v => { setRecibe(v); setErr(""); setTimeout(() => firmaRef.current?.querySelector("input[type=password]")?.focus(), 60) }} personas={equipo.filter(u => u.nombre !== c.quien)}
                       primeroDe={sucursal} placeholder="Busca a quien recibe" ariaLabel="Quién recibe la caja" abrirAlMontar />
-                    <input className="input" type="password" placeholder={recibe ? `Contraseña de ${recibe.split(" ")[0]}` : "Contraseña de quien recibe"}
+                    <CampoFirma quien={recibe} placeholder={recibe ? `Contraseña de ${recibe.split(" ")[0]}` : "Contraseña de quien recibe"}
                       value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === "Enter" && terminar()} aria-label="Contraseña de quien recibe" />
                   </>
                 ) : (
-                  <input className="input" type="password" placeholder={c.quien ? `Contraseña de ${c.quien.split(" ")[0]}` : "Contraseña de quien cierra"}
+                  <CampoFirma quien={c.quien} placeholder={c.quien ? `Contraseña de ${c.quien.split(" ")[0]}` : "Contraseña de quien cierra"}
                     value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === "Enter" && terminar()} aria-label="Contraseña de quien cierra" />
                 )}
               </motion.div>

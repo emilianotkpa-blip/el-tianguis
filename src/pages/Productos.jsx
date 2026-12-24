@@ -1,5 +1,14 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import Icon from "../components/Icon"
+import { NubeActualizado } from "../components/PrecioEditable"
+
+const MESES_C = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+const textoCorto = (m) => {
+  const [, mes, dia] = String(m.fecha ?? "").split("-")
+  const cuando = mes ? `${Number(dia)} ${MESES_C[Number(mes) - 1]}${m.hora ? ` ${m.hora}` : ""}` : ""
+  const pesos = (n) => `${Number(n || 0).toFixed(2)}`
+  return [cuando, m.por, m.nuevo != null ? `${m.antes > 0 ? pesos(m.antes) : "sin precio"} → ${pesos(m.nuevo)}` : null].filter(Boolean).join(" · ")
+}
 import Modal from "../components/Modal"
 import { getCatalogo, patchProducto, postProducto, getNextCodigo, deleteProducto, subirImagenProducto, getProductosPendientes, resolverPendiente, asignarCodigo } from "../api"
 import { fmtMoney, fmtNum, fmtBase, exportCSV, tipoLabel } from "../utils"
@@ -39,6 +48,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
   const [tipoFiltro, setTipoFiltro] = useState("all")
   const [factF, setFactF]         = useState("todos")
   const [fotoF, setFotoF]         = useState("todas")
+  const [precioF, setPrecioF]     = useState("todos")   // todos · act (precio actualizado en ventas) · sin
   const [editing, setEditing]     = useState(null)
   const [showNew, setShowNew]     = useState(false)
   const [invAbierto, setInvAbierto] = useState(false)
@@ -270,8 +280,17 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
     addToast({ kind: "ok", msg: `Copiado de ${b.name}: revisa el nombre y el código de barras` })
   }
 
-  const filtered = useMemo(() =>
-    productos.filter((p) => {
+  // La marca más reciente de los precios que se actualizaron (en Ventas,
+  // Venta rápida, Productos o con Tianguis IA): la nube de "actualizado".
+  const ultimaMarca = (p) => Object.values(p.preciosActualizados ?? {})
+    .filter(m => m && m.fecha)
+    .sort((a, b) => `${b.fecha} ${b.hora ?? ""}`.localeCompare(`${a.fecha} ${a.hora ?? ""}`))[0] ?? null
+  const totalActualizados = useMemo(() => productos.filter(p => ultimaMarca(p)).length, [productos])
+
+  const filtered = useMemo(() => {
+    const lista = productos.filter((p) => {
+      if (precioF === "act" && !ultimaMarca(p)) return false
+      if (precioF === "sin" && ultimaMarca(p)) return false
       if (tipoFiltro !== "all" && p.tipo !== tipoFiltro) return false
       if (factF === "si" && !p.facturable) return false
       if (factF === "no" && p.facturable) return false
@@ -284,7 +303,14 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
         if (!match) return false
       }
       return true
-    }), [productos, search, tipoFiltro, factF, fotoF])
+    })
+    // Actualizados: el último cambio primero, para ver qué se movió hoy
+    if (precioF === "act") {
+      const llave = (p) => { const m = ultimaMarca(p); return `${m.fecha} ${m.hora ?? ""}` }
+      lista.sort((a, b) => llave(b).localeCompare(llave(a)))
+    }
+    return lista
+  }, [productos, search, tipoFiltro, factF, fotoF, precioF])
 
   // Avance de fotos: cuenta dentro del tipo elegido, para poder ir por tandas
   // ("Contenedores: 12 de 35 con foto")
@@ -295,7 +321,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const paged      = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-  useMemo(() => setPage(1), [search, tipoFiltro, factF, fotoF])
+  useMemo(() => setPage(1), [search, tipoFiltro, factF, fotoF, precioF])
 
   // ── Cambio de tipo ────────────────────────────────────
   const handleTipoChange = (nuevoTipo) => {
@@ -633,6 +659,17 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
                 { value: "sin",   label: "Sin foto" },
               ]}
             />
+            <Select
+              value={precioF}
+              onChange={(e) => setPrecioF(e.target.value)}
+              className="select-filtro"
+              ariaLabel="Filtrar por precio actualizado"
+              options={[
+                { value: "todos", label: "Todos los precios" },
+                { value: "act",   label: `Precio actualizado (${totalActualizados})` },
+                { value: "sin",   label: "Sin actualizar" },
+              ]}
+            />
             <span className="avance-fotos" title="Productos con foto">
               <Icon name="camera" size={13} />
               <strong className="tnum">{avanceFotos.con}</strong>
@@ -727,7 +764,11 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
                           </button>
                         )}
                         <strong>{p.name}</strong>
+                        <NubeActualizado marca={ultimaMarca(p)} size={15} />
                       </span>
+                      {precioF === "act" && ultimaMarca(p) && (
+                        <span className="prod-marca-detalle">{textoCorto(ultimaMarca(p))}</span>
+                      )}
                     </td>
                     <td data-label="Tipo"><span className="badge badge-neutral">{tipoLabel(p.tipo, TIPOS_CONFIG)}</span></td>
                     <td data-label="Presentaciones" style={{ fontSize: 11.5, color: "var(--text-muted)" }}>{presLabels}</td>

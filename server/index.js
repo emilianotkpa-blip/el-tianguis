@@ -2111,8 +2111,18 @@ app.post("/api/pedidos-mercancia", exigeSucursal("destino"), async (req, res) =>
 // se escaneó al subirlo al camión, quién lo manda y quién lo lleva. Nace en
 // "preparando" con la lista ya palomeada (lo escaneado es lo que va arriba),
 // listo para "Iniciar envío". De ahí sigue el mismo camino que un pedido.
+// Uno o varios repartidores: llega una lista (o el nombre suelto de antes) y
+// se guarda la lista más un texto "Ana y Luis" para lo que ya leía "chofer".
+const listaChoferes = (choferes, chofer) => {
+  const l = (Array.isArray(choferes) ? choferes : [chofer])
+    .map(x => String(x ?? "").replace(/\s+/g, " ").trim().slice(0, 80)).filter(Boolean)
+  return [...new Set(l)].slice(0, 8)
+}
+const textoChoferes = (l) => l.length <= 1 ? (l[0] ?? "") : `${l.slice(0, -1).join(", ")} y ${l[l.length - 1]}`
+
 app.post("/api/pedidos-mercancia/envio", async (req, res) => {
-  const { destino, items, envia, chofer, vehiculo, observaciones } = req.body ?? {}
+  const { destino, items, envia, chofer, choferes, vehiculo, observaciones } = req.body ?? {}
+  const reparten = listaChoferes(choferes, chofer)
   const dest = normalizaSucursal(destino)
   if (!dest || dest === "bodega") return res.status(400).json({ error: "Elige a qué sucursal va" })
   const lineas = (Array.isArray(items) ? items : [])
@@ -2123,7 +2133,7 @@ app.post("/api/pedidos-mercancia/envio", async (req, res) => {
     }))
     .filter(it => it.sku && it.qty > 0)
   if (!lineas.length) return res.status(400).json({ error: "Escanea al menos un producto" })
-  if (!String(chofer ?? "").trim()) return res.status(400).json({ error: "Falta quién lo lleva" })
+  if (!reparten.length) return res.status(400).json({ error: "Falta quién lo lleva" })
   try {
     const rows = await nocoGet(T.pedidosMercancia, "&fields=Folio")
     const nums = rows.map(r => Number(r.Folio?.match(/PM-(\d+)/i)?.[1])).filter(Boolean)
@@ -2137,7 +2147,7 @@ app.post("/api/pedidos-mercancia/envio", async (req, res) => {
       Observaciones: String(observaciones ?? ""),
       Meta_JSON: JSON.stringify({
         ts_creado: Date.now(), origen: "bodega", envio: true,
-        envia: quien, chofer: String(chofer).trim(), vehiculo: String(vehiculo ?? "").trim(),
+        envia: quien, chofer: textoChoferes(reparten), choferes: reparten, vehiculo: String(vehiculo ?? "").trim(),
         cargado: { hora: horaNegocio(), fecha: fechaNegocio(), por: quien },
         checklist: lineas.map((it, i) => ({
           id: `${it.sku}__${i}`, sku: it.sku, nombre: it.name, qty: it.qty, unidad: it.presLabel,
@@ -2316,6 +2326,10 @@ app.post("/api/pedidos-mercancia/:id/avanzar", async (req, res) => {
         return res.status(400).json({ error: "El pedido no está en preparación" })
       nuevoEstado = "en_curso"
       meta.timers = { ...(meta.timers ?? {}), inicio_curso: Date.now() }
+      // Pedido de sucursal: al salir se dice quién(es) lo llevan
+      const reparten = listaChoferes(req.body?.choferes, req.body?.chofer)
+      if (reparten.length) { meta.choferes = reparten; meta.chofer = textoChoferes(reparten) }
+      if (req.body?.vehiculo !== undefined) meta.vehiculo = String(req.body.vehiculo ?? "").trim().slice(0, 80)
 
     } else if (accion === "confirmar_entrega") {
       // en_curso → entregado (requiere verificación de usuario)
@@ -2341,10 +2355,26 @@ app.post("/api/pedidos-mercancia/:id/avanzar", async (req, res) => {
       // cajas"), y el stock se guarda en unidades base: hay que multiplicar
       // por el factor. Antes se movían 3 piezas cuando se habían pedido 3
       // cajas, y el inventario quedaba mal en las dos sucursales.
+      // Quien recibe cuenta lo que llegó (recibidos[i] por renglón). Al
+      // inventario entra lo contado, no lo que decía la hoja; lo que no
+      // llegó se queda en bodega y la diferencia queda anotada.
+      const recibidos = Array.isArray(req.body?.recibidos) ? req.body.recibidos : null
+      const llegó = (i) => {
+        const env = Number(items[i]?.qty) || 0
+        if (!recibidos) return env
+        const v = parseInt(recibidos[i], 10)
+        return Number.isFinite(v) ? Math.max(0, v) : env
+      }
+      meta.recepcion = items.map((it, i) => ({
+        sku: it.sku, nombre: it.name ?? it.nombre ?? "", unidad: it.presLabel ?? it.unidad ?? "pza",
+        enviado: Number(it.qty) || 0, recibido: llegó(i),
+      }))
+      meta.diferencias = meta.recepcion.filter(r => r.recibido !== r.enviado).length
       const campoDest = columnaSucursal(pedido.Destino)
       const plan = []
       const faltantes = []
-      for (const item of items) {
+      for (const [i, itemOrig] of items.entries()) {
+        const item = { ...itemOrig, qty: llegó(i) }
         const codigo = parseInt(item.sku, 10)
         if (!codigo) continue
         const stockRows = await nocoGet(T.stock, `&where=(Producto_Codigo,eq,${codigo})`)
@@ -2385,7 +2415,7 @@ app.post("/api/pedidos-mercancia/:id/avanzar", async (req, res) => {
           nivel:   item.nivel ?? (factor > 1 ? "paq" : "pieza"),
           nombre:  nombreIt,
           codigo:  parseInt(item.sku, 10),
-          detalle: `Pedido ${pedido.Folio ?? id} · ${item.qty} ${item.presLabel ?? "pza"}`,
+          detalle: `Pedido ${pedido.Folio ?? id} · ${item.qty} ${item.presLabel ?? "pza"}${recibidos && item.qty !== (Number(items.find(x => x.sku === item.sku && x.presId === item.presId)?.qty) || 0) ? " (llegó distinto a lo enviado)" : ""}`,
         })
       }
 

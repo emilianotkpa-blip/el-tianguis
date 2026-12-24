@@ -1,6 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from "react"
 import Icon from "../components/Icon"
 import NuevoEnvio from "../components/NuevoEnvio"
+import CampoFirma from "../components/CampoFirma"
+import HojaMercancia from "../components/HojaMercancia"
+import ElegirRepartidores from "../components/ElegirRepartidores"
+import { imprimirEnCarta } from "../impresion"
 import { SUCURSALES } from "../data"
 import { getCatalogo, getPedidosMercancia, postPedidoMercancia } from "../api"
 import { todayISO, fmtDateTime } from "../utils"
@@ -245,7 +249,11 @@ function ChecklistPanel({ checklist, onChange, readOnly }) {
 }
 
 // ── CONFIRM MODAL ─────────────────────────────────────
-function ConfirmModal({ titulo, descripcion, usuarios, onConfirm, onCancel, pedirRecibio }) {
+function ConfirmModal({ titulo, descripcion, usuarios, onConfirm, onCancel, pedirRecibio, items }) {
+  // Recepción: cuánto llegó de cada renglón (de inicio, lo que dice el envío)
+  const [recibidos, setRecibidos] = useState(() => (items ?? []).map(it => String(Number(it.qty) || 0)))
+  const ponerRecibido = (i, v) => setRecibidos(rs => rs.map((x, j) => j === i ? String(v).replace(/\D/g, "") : x))
+  const diferencias = (items ?? []).filter((it, i) => (parseInt(recibidos[i], 10) || 0) !== (Number(it.qty) || 0)).length
   const [nombre,  setNombre]  = useState("")
   const [recibio, setRecibio] = useState("")
   const [pass,    setPass]    = useState("")
@@ -259,7 +267,7 @@ function ConfirmModal({ titulo, descripcion, usuarios, onConfirm, onCancel, pedi
     if (!nombre) { setErr("Selecciona quién confirma"); return }
     if (!pass)   { setErr("Ingresa tu contraseña"); return }
     setErr(""); setLoading(true)
-    const res = await onConfirm({ nombre, contrasena: pass, forzar, ...(pedirRecibio ? { recibio } : {}) })
+    const res = await onConfirm({ nombre, contrasena: pass, forzar, ...(pedirRecibio ? { recibio } : {}), ...(items?.length ? { recibidos: recibidos.map(v => parseInt(v, 10) || 0) } : {}) })
     if (res?.faltantes?.length) {
       setFaltan(res.faltantes); setErr(res.error ?? ""); setLoading(false); return
     }
@@ -271,6 +279,39 @@ function ConfirmModal({ titulo, descripcion, usuarios, onConfirm, onCancel, pedi
       <div className="pm-modal">
         <h3 className="pm-modal-title">{titulo}</h3>
         {descripcion && <p className="pm-modal-desc">{descripcion}</p>}
+
+        {items?.length > 0 && (
+          <div className="pm-modal-field pm-recibir">
+            <label>
+              ¿Qué llegó? <span className="muted">· cuenta cada renglón; al inventario entra lo que pongas aquí</span>
+            </label>
+            <div className="pm-recibir-lista">
+              {items.map((it, i) => {
+                const env = Number(it.qty) || 0
+                const n = parseInt(recibidos[i], 10) || 0
+                return (
+                  <div key={i} className={"pm-recibir-fila" + (n !== env ? " distinto" : "")}>
+                    <div className="pm-recibir-info">
+                      <strong>{it.name ?? it.nombre}</strong>
+                      <span>{it.presLabel ?? it.unidad ?? "Pieza"} · enviado {env}</span>
+                    </div>
+                    <div className="qty-stepper">
+                      <button type="button" onClick={() => ponerRecibido(i, Math.max(0, n - 1))}>−</button>
+                      <input inputMode="numeric" value={recibidos[i]} onChange={e => ponerRecibido(i, e.target.value)} aria-label={`Llegó de ${it.name ?? it.nombre}`} />
+                      <button type="button" onClick={() => ponerRecibido(i, n + 1)}>+</button>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+            <div className="pm-recibir-pie">
+              {diferencias
+                ? <span className="pm-recibir-dif"><Icon name="alert" size={12} /> {diferencias} renglón{diferencias > 1 ? "es" : ""} llegó distinto: quedará anotado</span>
+                : <span className="muted"><Icon name="check" size={12} /> Todo llegó completo</span>}
+              {diferencias > 0 && <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRecibidos(items.map(it => String(Number(it.qty) || 0)))}>Todo llegó completo</button>}
+            </div>
+          </div>
+        )}
 
         {pedirRecibio && (
           <div className="pm-modal-field">
@@ -308,8 +349,8 @@ function ConfirmModal({ titulo, descripcion, usuarios, onConfirm, onCancel, pedi
 
         <div className="pm-modal-field">
           <label>Contraseña</label>
-          <input
-            type="password"
+          <CampoFirma
+            quien={nombre}
             value={pass}
             onChange={e => setPass(e.target.value)}
             placeholder="••••••••"
@@ -376,6 +417,17 @@ function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
     : usuarios
   const [open,    setOpen]    = useState(!["finalizado", "recibido"].includes(estado))
   const saveRef = useRef(null)
+  const choferes = Array.isArray(meta.choferes) && meta.choferes.length ? meta.choferes : (meta.chofer ? [meta.chofer] : [])
+  // Pedido de sucursal: quién(es) lo llevan se dice al iniciar el envío
+  const [reparten, setReparten] = useState(choferes)
+  const [vehiculo, setVehiculo] = useState(meta.vehiculo ?? "")
+  // Hoja carta: se dibuja, se imprime y se quita
+  const [hoja, setHoja] = useState(null)
+  useEffect(() => {
+    if (!hoja) return
+    const t = setTimeout(() => { imprimirEnCarta("print-hoja-merc"); setHoja(null) }, 80)
+    return () => clearTimeout(t)
+  }, [hoja])
 
   // Sync checklist when meta changes (after refresh)
   useEffect(() => {
@@ -443,9 +495,14 @@ function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
           )}
           {meta.envio && (
             <div className="pm-envio-datos">
-              <span><Icon name="truck" size={12} /> Lo lleva <strong>{meta.chofer}</strong>{meta.vehiculo ? ` · ${meta.vehiculo}` : ""}</span>
+              <span><Icon name="truck" size={12} /> {choferes.length > 1 ? "Lo llevan" : "Lo lleva"} <strong>{meta.chofer}</strong>{meta.vehiculo ? ` · ${meta.vehiculo}` : ""}</span>
               <span><Icon name="user" size={12} /> Lo mandó <strong>{meta.envia || "—"}</strong>{meta.cargado?.hora ? ` · cargado ${meta.cargado.hora}` : ""}</span>
               <span><Icon name="barcode" size={12} /> Escaneado en bodega</span>
+            </div>
+          )}
+          {!meta.envio && meta.chofer && (
+            <div className="pm-envio-datos">
+              <span><Icon name="truck" size={12} /> {choferes.length > 1 ? "Lo llevan" : "Lo lleva"} <strong>{meta.chofer}</strong>{meta.vehiculo ? ` · ${meta.vehiculo}` : ""}</span>
             </div>
           )}
           <TruckRoute estado={norm} destinoLabel={destLabel} timers={timers} />
@@ -480,6 +537,12 @@ function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
                 : <>Recibido por <strong>{meta.confirmacion_entrega.nombre}</strong></>} · {meta.confirmacion_entrega.hora}
             </div>
           )}
+          {meta.diferencias > 0 && Array.isArray(meta.recepcion) && (
+            <div className="pm-cl-warning">
+              <Icon name="alert" size={12} /> Llegó distinto a lo enviado:{" "}
+              {meta.recepcion.filter(r => r.recibido !== r.enviado).map(r => `${r.nombre} (enviado ${r.enviado}, llegó ${r.recibido})`).join(" · ")}
+            </div>
+          )}
           {meta.confirmacion_regreso && (
             <div className="pm-confirm-info">
               <Icon name="check" size={12} />
@@ -495,12 +558,18 @@ function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
           {/* Items list (other states) */}
           {norm !== "preparando" && items.length > 0 && (
             <div className="pm-items-list">
-              {items.map((it, i) => (
-                <div key={i} className="pm-item-row">
-                  <span className="pm-item-name">{it.name ?? it.nombre}</span>
-                  <span className="pm-item-qty">{it.qty} {it.presLabel ?? it.unidad ?? ""}</span>
-                </div>
-              ))}
+              {items.map((it, i) => {
+                const r = meta.recepcion?.[i]
+                return (
+                  <div key={i} className={"pm-item-row" + (r && r.recibido !== r.enviado ? " pm-item-distinto" : "")}>
+                    <span className="pm-item-name">{it.name ?? it.nombre}</span>
+                    <span className="pm-item-qty">
+                      {it.qty} {it.presLabel ?? it.unidad ?? ""}
+                      {r && r.recibido !== r.enviado && <small> · llegó {r.recibido}</small>}
+                    </span>
+                  </div>
+                )
+              })}
             </div>
           )}
 
@@ -511,12 +580,19 @@ function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
                 <Icon name="box" size={13} /> Aceptar y preparar
               </button>
             )}
+            {esBodega && norm === "preparando" && !meta.envio && (
+              <div className="pm-reparten">
+                <label className="ne-etiqueta">¿Quién lo lleva? <span className="muted">(uno o varios)</span></label>
+                <ElegirRepartidores value={reparten} onChange={setReparten} personas={usuarios} primeroDe="bodega" />
+                <input className="input" value={vehiculo} onChange={e => setVehiculo(e.target.value)} placeholder="Vehículo (opcional)" />
+              </div>
+            )}
             {esBodega && norm === "preparando" && (
               <button
                 className="btn btn-wine btn-sm"
                 disabled={saving || !listo}
                 title={!listo ? "Completa el checklist antes de iniciar" : ""}
-                onClick={() => doAvanzar("iniciar")}
+                onClick={() => doAvanzar("iniciar", meta.envio ? {} : { choferes: reparten, vehiculo })}
               >
                 <Icon name="truck" size={13} /> Iniciar envío
               </button>
@@ -536,9 +612,15 @@ function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
                 <Icon name="warehouse" size={13} /> Confirmar llegada
               </button>
             )}
+            <button className="btn btn-default btn-sm pm-imprimir" onClick={() => setHoja(esBodega ? "salida" : "entrada")}
+              title={esBodega ? "Hoja carta de lo que sale de bodega" : "Hoja carta de lo que llega a la sucursal"}>
+              <Icon name="print" size={13} /> Imprimir hoja de {esBodega ? "salida" : "entrada"}
+            </button>
           </div>
         </div>
       )}
+
+      {hoja && <HojaMercancia pedido={pedido} tipo={hoja} />}
 
       {confirm && (
         <ConfirmModal
@@ -548,6 +630,7 @@ function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
             : "Confirma que el repartidor regresó a bodega."}
           usuarios={usuariosConfirmar}
           pedirRecibio={confirm.accion === "confirmar_entrega" && esBodega}
+          items={confirm.accion === "confirmar_entrega" ? items : null}
           onConfirm={handleConfirm}
           onCancel={() => setConfirm(null)}
         />

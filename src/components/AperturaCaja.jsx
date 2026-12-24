@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion, useReducedMotion } from "framer-motion"
 import Icon from "./Icon"
+import CampoFirma from "./CampoFirma"
 import TicketCaja, { imprimirTicketCaja, filasBilletes } from "./TicketCaja"
 import { fmtMoney } from "../utils"
 import { sucursalPorId } from "../data"
@@ -308,7 +309,7 @@ function CerrarPendiente({ sucursal, turno, onCerrado }) {
         {!equipo.length && <input className="input" placeholder="Nombre de quien autoriza" value={quien} onChange={e => setQuien(e.target.value)} />}
       </div>
       <div className="ap-pendiente-fila">
-        <input className="input" type="password" placeholder="Contraseña" value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === "Enter" && cerrar()} aria-label="Contraseña de quien autoriza" />
+        <CampoFirma quien={quien} placeholder="Contraseña" value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === "Enter" && cerrar()} aria-label="Contraseña de quien autoriza" />
         <button type="button" className="btn btn-wine" onClick={cerrar} disabled={enviando}>{enviando ? "Cerrando…" : "Cerrar ese día"}</button>
       </div>
       {err && <div className="ap-error"><Icon name="alert" size={14} /> {err}</div>}

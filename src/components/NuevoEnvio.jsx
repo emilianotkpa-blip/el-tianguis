@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react"
 import { AnimatePresence, motion } from "framer-motion"
 import Icon from "./Icon"
 import ElegirPersona from "./ElegirPersona"
+import ElegirRepartidores from "./ElegirRepartidores"
 import Select from "./Select"
 import { getCatalogo, asignarCodigo } from "../api"
 import { coincide } from "../buscar"
@@ -35,7 +36,7 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
   const [cargando, setCargando] = useState(true)
   const [destino, setDestino] = useState("centro")
   const [envia, setEnvia] = useState(user?.name ?? "")
-  const [chofer, setChofer] = useState("")
+  const [choferes, setChoferes] = useState([])
   const [vehiculo, setVehiculo] = useState("")
   const [obs, setObs] = useState("")
   const [lineas, setLineas] = useState([])
@@ -146,7 +147,7 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
   const setQty = (key, q) => setLineas(ls => q <= 0 ? ls.filter(l => l.key !== key) : ls.map(l => l.key === key ? { ...l, qty: q } : l))
   const piezas = lineas.reduce((s, l) => s + l.qty, 0)
   const pasados = lineas.filter(l => l.qty > l.disponibles)
-  const falta = !lineas.length ? "Escanea lo que se sube al camión" : !chofer ? "Elige quién lo lleva" : !envia ? "Elige quién lo manda" : ""
+  const falta = !lineas.length ? "Escanea lo que se sube al camión" : !choferes.length ? "Elige quién lo lleva" : !envia ? "Elige quién lo manda" : ""
 
   const registrar = async () => {
     if (falta || guardando) return
@@ -154,7 +155,7 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
     try {
       const r = await fetch("/api/pedidos-mercancia/envio", {
         method: "POST", headers: authHeaders(),
-        body: JSON.stringify({ destino, envia, chofer, vehiculo, observaciones: obs, items: lineas.map(({ key, disponibles, ...it }) => it) }),
+        body: JSON.stringify({ destino, envia, choferes, vehiculo, observaciones: obs, items: lineas.map(({ key, disponibles, ...it }) => it) }),
       })
       const d = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(d.error || "No se pudo registrar el envío")
@@ -256,8 +257,8 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
               <ElegirPersona value={envia} onChange={setEnvia} personas={usuarios} primeroDe="bodega" ariaLabel="Quién manda el envío" />
             </div>
             <div>
-              <label className="ne-etiqueta">¿Quién lo lleva?</label>
-              <ElegirPersona value={chofer} onChange={v => { setChofer(v); enfocarScan() }} personas={usuarios} primeroDe="bodega" placeholder="Busca al chofer o repartidor" ariaLabel="Quién lleva el envío" />
+              <label className="ne-etiqueta">¿Quién lo lleva? <span className="muted">(uno o varios)</span></label>
+              <ElegirRepartidores value={choferes} onChange={l => { setChoferes(l); enfocarScan() }} personas={usuarios} primeroDe="bodega" />
             </div>
             <div>
               <label className="ne-etiqueta">Vehículo <span className="muted">(opcional)</span></label>

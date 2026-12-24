@@ -54,7 +54,11 @@ export function aplicarHoja(hoja) {
     etiqueta.id = "elt-pagina"
     document.head.appendChild(etiqueta)
   }
-  etiqueta.textContent = HOJAS[elegida].pagina
+  // pagina es una función (el rollo depende del ancho elegido). Sin llamarla,
+  // se escribía el texto de la función y el navegador ignoraba el @page.
+  const ancho = anchoRollo()
+  etiqueta.textContent = HOJAS[elegida].pagina(ancho)
+  document.documentElement.style.setProperty("--rollo-ancho", `${ancho}mm`)
   return elegida
 }
 
@@ -88,4 +92,26 @@ export function descargarAccesoCaja() {
   a.click()
   a.remove()
   setTimeout(() => URL.revokeObjectURL(a.href), 2000)
+}
+
+// Documentos de hoja carta (p. ej. la hoja de entrada/salida de mercancía),
+// sin importar si el equipo imprime notas en rollo: se cambia el @page solo
+// mientras se imprime y se regresa al papel de siempre.
+export function imprimirEnCarta(clase) {
+  let etiqueta = document.getElementById("elt-pagina")
+  if (!etiqueta) {
+    etiqueta = document.createElement("style")
+    etiqueta.id = "elt-pagina"
+    document.head.appendChild(etiqueta)
+  }
+  const antes = etiqueta.textContent
+  const hojaAntes = document.documentElement.getAttribute("data-hoja")
+  etiqueta.textContent = "@page { size: letter; margin: 12mm 12mm 14mm; }"
+  document.documentElement.setAttribute("data-hoja", "carta")
+  document.body.classList.add(clase)
+  try { window.print() } finally {
+    document.body.classList.remove(clase)
+    etiqueta.textContent = antes
+    if (hojaAntes) document.documentElement.setAttribute("data-hoja", hojaAntes)
+  }
 }

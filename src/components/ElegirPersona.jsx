@@ -69,7 +69,7 @@ export default function ElegirPersona({ value, onChange, personas = [], placehol
             ref={inputRef} value={q} onChange={e => setQ(e.target.value)} onKeyDown={tecla}
             onBlur={() => setTimeout(() => { setAbierto(false); setQ("") }, 120)}
             placeholder="Escribe un nombre…" aria-label={ariaLabel ?? "Buscar persona"}
-            role="combobox" aria-expanded="true" aria-autocomplete="list"
+            role="combobox" aria-expanded="true" aria-autocomplete="list" autoComplete="off"
           />
           {elegida && <button type="button" className="ep-x" onMouseDown={e => e.preventDefault()} onClick={() => { setAbierto(false); setQ("") }} aria-label="Cerrar"><Icon name="x" size={14} /></button>}
         </div>

@@ -370,6 +370,17 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
   const [alertas, setAlertas]   = useState(() => preloadedData?.alertas ?? [])
   const [notasCaja, setNotasCaja] = useState(0)
   const [globalSearch, setGlobalSearch] = useState("")
+  const [buscaAbierta, setBuscaAbierta] = useState(false)   // la lista solo con el buscador en uso
+  // Si el navegador metió el correo del login aquí, se limpia
+  useEffect(() => { if (/@/.test(globalSearch) && !buscaAbierta) setGlobalSearch("") }, [globalSearch, buscaAbierta])
+  // Un clic o toque fuera del buscador cierra la lista (y su aviso)
+  useEffect(() => {
+    if (!buscaAbierta) return
+    const fuera = (e) => { if (!e.target.closest?.(".header-search")) setBuscaAbierta(false) }
+    document.addEventListener("pointerdown", fuera)
+    document.addEventListener("mousedown", fuera)
+    return () => { document.removeEventListener("pointerdown", fuera); document.removeEventListener("mousedown", fuera) }
+  }, [buscaAbierta])
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [installPrompt, setInstallPrompt] = useState(null)
   const [installed, setInstalled] = useState(() => {
@@ -603,11 +614,24 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
           <Icon name="search" size={14} className="icon" />
           <input
             ref={searchRef}
+            type="search"
+            name="ir-a-pantalla"
+            autoComplete="off"
+            data-lpignore="true" data-1p-ignore="true" data-form-type="other"
             placeholder="Ir a una pantalla… (Ctrl+K)"
             value={globalSearch}
-            onChange={(e) => setGlobalSearch(e.target.value)}
+            onChange={(e) => { setGlobalSearch(e.target.value); setBuscaAbierta(true) }}
+            onFocus={() => setBuscaAbierta(true)}
+            onBlur={() => setTimeout(() => setBuscaAbierta(false), 150)}
+            onKeyDown={(e) => { if (e.key === "Escape") { setGlobalSearch(""); setBuscaAbierta(false); e.currentTarget.blur() } }}
           />
           {globalSearch && (
+            <button type="button" className="header-search-limpiar" aria-label="Borrar búsqueda"
+              onMouseDown={(e) => { e.preventDefault(); setGlobalSearch(""); setBuscaAbierta(false) }}>
+              <Icon name="x" size={12} />
+            </button>
+          )}
+          {globalSearch && buscaAbierta && (
             <div style={{ position: "absolute", top: "calc(100% + 6px)", left: 0, right: 0, background: "var(--bg-elev)", border: "1px solid var(--border)", borderRadius: 6, boxShadow: "0 4px 12px rgba(0,0,0,.15)", zIndex: 100, maxHeight: 280, overflowY: "auto" }}>
               {(() => {
                 // Salen del propio menú: escrita a mano, la lista se quedaba
@@ -617,9 +641,13 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
                   .filter(n => n.id && puedeVer(user, n.rolMin))
                   .filter(n => coincide(globalSearch, n.label))
                 if (!destinos.length) return (
-                  <div style={{ padding: "12px 14px", fontSize: 12.5, color: "var(--text-muted)", lineHeight: 1.5 }}>
+                  <div style={{ padding: "12px 34px 12px 14px", fontSize: 12.5, color: "var(--text-muted)", lineHeight: 1.5, position: "relative" }}>
                     Aquí se cambia de pantalla. Para buscar un <strong>producto</strong>,
                     entra a Inventarios o Productos y usa el buscador de ahí.
+                    <button type="button" className="header-search-cerrar" aria-label="Cerrar aviso"
+                      onMouseDown={(e) => { e.preventDefault(); setGlobalSearch(""); setBuscaAbierta(false) }}>
+                      <Icon name="x" size={12} />
+                    </button>
                   </div>
                 )
                 return destinos.map(n => (
