@@ -5528,3 +5528,6 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 
 /* Pista de atajo dentro de un botón ("Nuevo cliente  N") */
 .kbd-atajo { margin-left: 6px; opacity: .75; font-size: 10px; padding: 0 5px; border-color: currentColor; color: inherit; background: transparent; }
+
+/* Báscula: el producto marcado con el teclado se distingue */
+.bal-item:focus-visible { outline: 2px solid var(--wine-600); outline-offset: 2px; }

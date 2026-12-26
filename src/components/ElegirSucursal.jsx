@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react"
 import Icon from "./Icon"
 import { SUCURSALES } from "../data"
 
@@ -13,8 +14,15 @@ import { SUCURSALES } from "../data"
 // sin sucursal). variante "aviso": una franja arriba (Caja, que sí se puede
 // revisar sin cobrar).
 export default function ElegirSucursal({ variante = "aviso", accion, onElegir }) {
+  const ref = useRef(null)
+  // Pantalla completa: el primer botón queda marcado para elegir con
+  // flechas y Enter sin tocar el mouse
+  useEffect(() => {
+    if (variante === "pantalla") ref.current?.querySelector("button")?.focus()
+  }, [variante])
+
   const botones = (
-    <div className="es-botones">
+    <div className="es-botones" ref={ref} data-flechas>
       {SUCURSALES.map(s => (
         <button key={s.id} type="button" className="btn btn-default" onClick={() => onElegir?.(s.id)}>
           {s.short ?? s.name}

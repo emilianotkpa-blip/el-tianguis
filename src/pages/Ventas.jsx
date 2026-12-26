@@ -127,7 +127,11 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   }, [])
 
   // Auto-foco al montar
-  useEffect(() => { searchRef.current?.focus() }, [])
+  useEffect(() => {
+    searchRef.current?.focus()
+    const t = setTimeout(() => { if (!document.querySelector("[role=dialog], .modal")) searchRef.current?.focus() }, 120)
+    return () => clearTimeout(t)
+  }, [])
 
   // Restaurar borrador de sessionStorage al montar
   const DRAFT_KEY = `elt_draft_${user?.email ?? "guest"}`
@@ -1049,6 +1053,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
               <Icon name="search" size={15} className="icon" />
               <input
                 ref={searchRef}
+                data-buscador-principal
                 placeholder="Buscar por nombre, código o escanear…"
                 value={search}
                 onChange={e => setSearch(e.target.value)}

@@ -137,6 +137,14 @@ function SinSucursal({ user, onSalir }) {
 }
 
 function SucursalPicker({ user, onSelect, conTodas = false }) {
+  // Queda marcada la sucursal de siempre (o la abierta): Enter entra, las
+  // flechas pasan a otra
+  const gruposRef = useRef(null)
+  useEffect(() => {
+    const g = gruposRef.current
+    if (!g) return
+    ;(g.querySelector("[data-predeterminada]") ?? g.querySelector("button"))?.focus()
+  }, [])
   return (
     <div style={{
       position: "fixed", inset: 0, background: "var(--bg)",
@@ -154,7 +162,7 @@ function SucursalPicker({ user, onSelect, conTodas = false }) {
         </p>
       </div>
 
-      <div style={{ display: "flex", gap: 16, flexWrap: "wrap", justifyContent: "center", maxWidth: conTodas ? 1060 : 700 }}>
+      <div ref={gruposRef} data-flechas style={{ display: "flex", gap: 16, flexWrap: "wrap", justifyContent: "center", maxWidth: conTodas ? 1060 : 700 }}>
         {conTodas && (
           <button
             onClick={() => onSelect(TODAS)}
@@ -185,6 +193,7 @@ function SucursalPicker({ user, onSelect, conTodas = false }) {
           return (
             <button
               key={s.id}
+              data-predeterminada={isDefault || undefined}
               onClick={() => onSelect(s.id)}
               style={{
                 display: "flex", flexDirection: "column", alignItems: "center",
@@ -219,7 +228,8 @@ function SucursalPicker({ user, onSelect, conTodas = false }) {
       </div>
 
       <style>{`
-        .suc-card:hover { transform: translateY(-3px); box-shadow: 0 8px 24px rgba(0,0,0,.15); }
+        .suc-card:hover, .suc-card:focus-visible { transform: translateY(-3px); box-shadow: 0 8px 24px rgba(0,0,0,.15); }
+        .suc-card:focus-visible { outline: 3px solid var(--gold-500); outline-offset: 3px; }
       `}</style>
     </div>
   )

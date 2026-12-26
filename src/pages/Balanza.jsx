@@ -16,6 +16,34 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
   const [busqueda, setBusqueda]   = useState("")
   const esRef  = useRef(null)
   const busRef = useRef(null)
+  const listaRef  = useRef(null)
+  const gramosRef = useRef(null)
+  const agregarRef = useRef(null)
+
+  // Al entrar, el cursor en el buscador (listo para escribir o escanear)
+  useEffect(() => {
+    busRef.current?.focus()
+    const t = setTimeout(() => { if (!document.querySelector("[role=dialog], .modal")) busRef.current?.focus() }, 120)
+    return () => clearTimeout(t)
+  }, [])
+
+  // Elegido el producto, el cursor pasa al peso (o a "Agregar" si la
+  // báscula está conectada y el peso llega solo)
+  const elegir = (b) => {
+    setBolsaSel(b)
+    setBusqueda("")
+    setTimeout(() => (gramosRef.current ?? agregarRef.current)?.focus(), 0)
+  }
+
+  const itemsLista = () => [...(listaRef.current?.querySelectorAll(".bal-item") ?? [])]
+  const teclaLista = (e) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return
+    const items = itemsLista()
+    const i = items.indexOf(e.target)
+    e.preventDefault()
+    if (e.key === "ArrowUp" && i <= 0) return busRef.current?.focus()
+    items[i + (e.key === "ArrowDown" ? 1 : -1)]?.focus()
+  }
 
   useEffect(() => {
     getCatalogo()
@@ -68,16 +96,19 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
 
   // Escáner / buscador: Enter con código exacto selecciona la bolsa automáticamente
   const handleBusquedaKey = (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); itemsLista()[0]?.focus(); return }
     if (e.key !== "Enter") return
+    e.preventDefault()
     const codigo = busqueda.trim()
-    if (!codigo) return
+    if (!codigo) { if (bolsaSel) (gramosRef.current ?? agregarRef.current)?.focus(); return }
     const porCodigo = bolsas.find(b => b.codigoBarras === codigo)
     if (porCodigo) {
-      setBolsaSel(porCodigo)
-      setBusqueda("")
+      elegir(porCodigo)
       addToast({ kind: "ok", msg: porCodigo.name })
+      return
     }
-    // Si no es código exacto, el filtro por nombre ya muestra resultados
+    // Por nombre: Enter toma el primero de la lista
+    if (bolsasFiltradas[0]) elegir(bolsasFiltradas[0])
   }
 
   const bolsasFiltradas = bolsas.filter(b =>
@@ -105,6 +136,7 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
     }
     onAddToVentas(item)
     setGramosManual("")
+    setTimeout(() => busRef.current?.focus(), 0)
   }
 
   return (
@@ -155,6 +187,7 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
             {/* Buscador / escáner */}
             <input
               ref={busRef}
+              data-buscador-principal
               type="text"
               placeholder="Buscar o escanear código…"
               value={busqueda}
@@ -172,7 +205,7 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
             {bolsas.length === 0
               ? <div style={{ color: "var(--text-muted)", fontSize: 13 }}>No hay productos que se vendan por peso. Da de alta bolsas o rollos primero.</div>
               : (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 420, overflowY: "auto", paddingRight: 2 }}>
+                <div ref={listaRef} onKeyDown={teclaLista} style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 420, overflowY: "auto", paddingRight: 2 }}>
                   {bolsasFiltradas.length === 0
                     ? <div style={{ color: "var(--text-muted)", fontSize: 13, padding: "8px 0" }}>Sin resultados para "{busqueda}"</div>
                     : bolsasFiltradas.map(b => {
@@ -182,7 +215,8 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
                         return (
                           <button
                             key={b.sku}
-                            onClick={() => { setBolsaSel(b); setBusqueda("") }}
+                            className="bal-item"
+                            onClick={() => elegir(b)}
                             style={{
                               display: "flex", justifyContent: "space-between", alignItems: "center",
                               padding: "10px 14px", borderRadius: 8, border: `1px solid ${sel ? "var(--wine-600)" : "var(--border)"}`,
@@ -240,8 +274,13 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
                         value={gramosManual}
                         onChange={e => setGramosManual(e.target.value)}
                         placeholder="0"
+                        ref={gramosRef}
+                        onKeyDown={e => {
+                          if (e.key === "Enter") { e.preventDefault(); agregar() }
+                          if (e.key === "Escape") { e.preventDefault(); busRef.current?.focus() }
+                        }}
+                        title="Enter agrega a la nota · Esc regresa al buscador"
                         style={{ width: 120, fontSize: 32, textAlign: "center", fontFamily: "var(--font-mono)", fontWeight: 700 }}
-                        autoFocus
                       />
                       <span style={{ fontSize: 18, color: "var(--text-muted)" }}>g</span>
                     </div>
@@ -284,6 +323,7 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
 
           {/* Botón agregar a nota */}
           <button
+            ref={agregarRef}
             className="btn btn-wine"
             style={{ fontSize: 16, padding: "14px 0", borderRadius: 10 }}
             disabled={!bolsaSel || pesoActivo <= 0 || precioTotal <= 0}
