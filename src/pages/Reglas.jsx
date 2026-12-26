@@ -163,8 +163,8 @@ export default function ReglasPage({ addToast }) {
           <button className="btn btn-default" onClick={cargar}>
             <Icon name="refresh" size={13} /> Actualizar
           </button>
-          <button className="btn btn-wine" onClick={() => setEdit(reglaVacia())}>
-            <Icon name="plus" size={14} /> Nueva regla
+          <button data-atajo="nuevo" title="Nueva regla (N)" className="btn btn-wine" onClick={() => setEdit(reglaVacia())}>
+            <Icon name="plus" size={14} /> Nueva regla <kbd className="kbd kbd-atajo">N</kbd>
           </button>
         </div>
       </div>

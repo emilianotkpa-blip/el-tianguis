@@ -696,7 +696,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
                       <div key={i} className={"notif-item " + n.type + (n.ir ? " con-enlace" : "")}
                         role={n.ir ? "button" : undefined} tabIndex={n.ir ? 0 : undefined}
                         onClick={n.ir ? () => irAAlerta(n.ir) : undefined}
-                        onKeyDown={n.ir ? (e) => { if (e.key === "Enter") irAAlerta(n.ir) } : undefined}>
+                        onKeyDown={n.ir ? (e) => { if (e.key === "Enter") { e.preventDefault(); irAAlerta(n.ir) } } : undefined}>
                         <div className="icon-wrap">
                           <Icon name={n.type === "err" || n.type === "warn" ? "alert" : n.type === "ok" ? "check" : "info"} size={14} />
                         </div>

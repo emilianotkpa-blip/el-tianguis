@@ -944,7 +944,7 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
               <div style={{ display: "flex", gap: 6 }}>
                 <input ref={folioRef} placeholder="Escanea o escribe el folio…" value={folioInput}
                   onChange={e => setFolioInput(e.target.value)}
-                  onKeyDown={e => e.key === "Enter" && buscarPorFolio()} style={{ width: 200 }} />
+                  onKeyDown={e => e.key === "Enter" && (e.preventDefault(), buscarPorFolio())} style={{ width: 200 }} />
                 <button className="btn btn-wine btn-sm" onClick={buscarPorFolio}><Icon name="search" size={13} /></button>
               </div>
             )}

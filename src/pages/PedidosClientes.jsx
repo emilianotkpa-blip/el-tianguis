@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
 import Icon from "../components/Icon"
 import { TableSkeleton } from "../components/Skeleton"
 import Select from "../components/Select"
@@ -7,6 +7,7 @@ import Confirm from "../components/Confirm"
 import { getPedidosClientes, postPedidoCliente, patchPedidoCliente, getCatalogo, getClientes, postCliente } from "../api"
 import { fmtMoney, todayISO, fmtDateTime } from "../utils"
 import { coincide } from "../buscar"
+import { useRejillaTeclado } from "../teclado"
 
 const SUCURSALES = ["Centro", "Repostero", "Bodega"]
 const TIPOS_CLIENTE = ["Mayorista", "Frecuente", "Público", "General"]
@@ -62,6 +63,12 @@ export default function PedidosClientesPage({ addToast }) {
   const [loading, setLoading]       = useState(true)
   const [search, setSearch]         = useState("")
   const [prodSearch, setProdSearch] = useState("")
+  // Teclado en el pedido nuevo: el buscador listo al entrar, ↓ a los tamaños
+  // de cada producto, flechas entre ellos y Enter lo agrega.
+  const buscarRef = useRef(null)
+  const rejillaRef = useRef(null)
+  useRejillaTeclado({ ref: rejillaRef, selector: ".pc-pres-btn", searchRef: buscarRef, activo: view === "cart" })
+  useEffect(() => { if (view === "cart") setTimeout(() => buscarRef.current?.focus(), 60) }, [view])
   const [estado, setEstado]         = useState("todos")
   const [saving, setSaving]         = useState(false)
   const [detalle, setDetalle]       = useState(null)
@@ -222,12 +229,12 @@ export default function PedidosClientesPage({ addToast }) {
               <div className="filter-bar">
                 <div className="search-input">
                   <Icon name="search" size={14} className="icon" />
-                  <input placeholder="Buscar producto…" value={prodSearch} onChange={(e) => setProdSearch(e.target.value)} />
+                  <input ref={buscarRef} placeholder="Buscar producto… (↓ para elegir)" value={prodSearch} onChange={(e) => setProdSearch(e.target.value)} autoComplete="off" />
                 </div>
                 <span className="muted" style={{ fontSize: 12, marginLeft: "auto" }}>{prodFiltered.length} productos</span>
               </div>
             </div>
-            <div className="card-body flush" style={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
+            <div className="card-body flush" ref={rejillaRef} style={{ flex: 1, overflowY: "auto", minHeight: 0 }}>
               <table className="table">
                 <thead>
                   <tr><th>Producto</th><th>Agregar por</th></tr>
@@ -267,8 +274,8 @@ export default function PedidosClientesPage({ addToast }) {
             </div>
           </div>
 
-          {/* Cart + order panel */}
-          <div style={{ display: "flex", flexDirection: "column", gap: 12, overflowY: "auto", minHeight: 0 }}>
+          {/* Cart + order panel: ↓ ↑ entre campos y Enter confirma (teclasFormulario) */}
+          <div data-teclas style={{ display: "flex", flexDirection: "column", gap: 12, overflowY: "auto", minHeight: 0 }}>
             <div className="card">
               <div className="card-body">
                 <div style={{ fontWeight: 600, marginBottom: 10 }}>Carrito</div>
@@ -403,7 +410,7 @@ export default function PedidosClientesPage({ addToast }) {
         </div>
         <div className="page-actions">
           <button className="btn btn-default btn-sm" onClick={cargar}><Icon name="refresh" size={13} /> Actualizar</button>
-          <button className="btn btn-wine btn-sm" onClick={() => setView("cart")}><Icon name="plus" size={13} /> Nuevo pedido</button>
+          <button data-atajo="nuevo" title="Nuevo pedido (N)" className="btn btn-wine btn-sm" onClick={() => setView("cart")}><Icon name="plus" size={13} /> Nuevo pedido <kbd className="kbd kbd-atajo">N</kbd></button>
         </div>
       </div>
 

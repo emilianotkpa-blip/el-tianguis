@@ -61,7 +61,7 @@ export default function GruposPanel({ productos, addToast, onCambio, onEditar })
             <div className="grupos-nuevo">
               <input autoFocus placeholder="Nombre del grupo, p. ej. Bolsa Polpusa chica" value={nuevo}
                 onChange={e => setNuevo(e.target.value)}
-                onKeyDown={e => { if (e.key === "Enter") crear(); if (e.key === "Escape") setCreando(false) }} />
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); crear() }; if (e.key === "Escape") setCreando(false) }} />
               <button className="btn btn-wine btn-sm" onClick={crear}>Crear</button>
               <button className="btn btn-ghost btn-sm" onClick={() => setCreando(false)}>Cancelar</button>
             </div>
@@ -223,7 +223,7 @@ function Grupo({ grupo, productos, abierto, onToggle, addToast, onCambio, onEdit
                   <input type="number" step="0.01" min="0" placeholder="Nuevo $" disabled={ocupado}
                     value={precios[clave(c.label)] ?? ""}
                     onChange={e => setPrecios(s => ({ ...s, [clave(c.label)]: e.target.value }))}
-                    onKeyDown={e => { if (e.key === "Enter") aplicar(c) }} />
+                    onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); aplicar(c) } }} />
                   <button className="btn btn-wine btn-sm" disabled={ocupado} onClick={() => aplicar(c)}>Aplicar a todo el grupo</button>
                 </div>
               ))}

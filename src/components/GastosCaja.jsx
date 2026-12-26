@@ -85,11 +85,11 @@ export default function GastosCaja({ open, onClose, sucursal, user, addToast }) 
             )}
             <label>Monto
               <input ref={montoRef} type="number" inputMode="decimal" min="0" step="0.5" value={monto} placeholder="$"
-                onChange={e => setMonto(e.target.value)} onKeyDown={e => { if (e.key === "Enter") guardar() }} />
+                onChange={e => setMonto(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); guardar() } }} />
             </label>
             <label className="gastos-detalle"><span>Detalle <span className="muted">(opcional)</span></span>
               <input value={detalle} onChange={e => setDetalle(e.target.value)} placeholder="Ej. comida de 3 personas" maxLength={140}
-                onKeyDown={e => { if (e.key === "Enter") guardar() }} />
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); guardar() } }} />
             </label>
             <button className="btn btn-wine" disabled={!valido || guardando} onClick={guardar}>
               <Icon name="plus" size={13} /> {guardando ? "Guardando…" : "Registrar gasto"}

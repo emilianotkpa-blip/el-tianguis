@@ -93,7 +93,7 @@ export default function PrecioEditable({ precio, marca, onGuardar, editable = tr
         disabled={guardando}
         onChange={e => setValor(e.target.value)}
         onKeyDown={e => {
-          if (e.key === "Enter") guardar()
+          if (e.key === "Enter") { e.preventDefault(); guardar() }
           if (e.key === "Escape") setEditando(false)
         }}
         aria-label="Precio nuevo"

@@ -221,12 +221,12 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
               <div className="pieza-nueva-campos">
                 <label>Precio de la pieza
                   <input autoFocus type="number" inputMode="decimal" min="0" step="0.5" value={pzPrecio}
-                    onChange={e => setPzPrecio(e.target.value)} onKeyDown={e => { if (e.key === "Enter") crearPieza() }} placeholder="$" />
+                    onChange={e => setPzPrecio(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); crearPieza() } }} placeholder="$" />
                 </label>
                 {porPeso && (
                   <label>Piezas en 1 kg <span className="muted">(si lo sabes)</span>
                     <input type="number" inputMode="numeric" min="0" step="1" value={pzPorKilo}
-                      onChange={e => setPzPorKilo(e.target.value)} onKeyDown={e => { if (e.key === "Enter") crearPieza() }} placeholder="Se calcula por precio" />
+                      onChange={e => setPzPorKilo(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); crearPieza() } }} placeholder="Se calcula por precio" />
                   </label>
                 )}
               </div>

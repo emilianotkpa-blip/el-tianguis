@@ -5525,3 +5525,6 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .entrega-cab { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; background: none; border: 0; padding: 0; color: var(--text); cursor: pointer; text-align: left; font-size: 13px; }
 .entrega-total { font-family: var(--font-mono); font-weight: 700; }
 .entrega-cuerpo { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 2px; font-size: 13px; padding-left: 4px; }
+
+/* Pista de atajo dentro de un botón ("Nuevo cliente  N") */
+.kbd-atajo { margin-left: 6px; opacity: .75; font-size: 10px; padding: 0 5px; border-color: currentColor; color: inherit; background: transparent; }

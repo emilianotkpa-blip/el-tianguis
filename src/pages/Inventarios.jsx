@@ -149,7 +149,7 @@ function RecepcionModal({ productos, onClose, onDone, addToast }) {
                   if (e.key === "ArrowDown" && coincidencias.length) { e.preventDefault(); setActivo(a => Math.min(a + 1, coincidencias.length - 1)) }
                   else if (e.key === "ArrowUp" && coincidencias.length) { e.preventDefault(); setActivo(a => Math.max(a - 1, 0)) }
                   else if (e.key === "Escape" && skuInput) { e.stopPropagation(); setSkuInput(""); setElegido(null) }
-                  else if (e.key === "Enter") {
+                  else if (e.key === "Enter") { e.preventDefault()
                     const raw = skuInput.trim()
                     // Escáner o SKU exacto: se agrega de una vez
                     if (elegido || resolveProducto(raw) || productos.some(p => (p.presentaciones ?? []).some(x => x.codigoBarras && String(x.codigoBarras) === raw))) addItem()
@@ -175,7 +175,7 @@ function RecepcionModal({ productos, onClose, onDone, addToast }) {
             </div>
             <input ref={qtyRef} type="number" min="1" value={qtyInput}
               onChange={e => setQtyInput(e.target.value)}
-              onKeyDown={e => e.key === "Enter" && addItem()}
+              onKeyDown={e => e.key === "Enter" && (e.preventDefault(), addItem())}
               placeholder="Cant." style={{ width: 72, textAlign: "right" }} />
             <button className="btn btn-wine btn-sm" onClick={() => addItem()}>
               <Icon name="plus" size={12} /> Agregar

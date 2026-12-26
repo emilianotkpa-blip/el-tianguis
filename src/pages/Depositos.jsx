@@ -150,7 +150,7 @@ export default function DepositosPage({ addToast, user }) {
           })), "depositos.csv")}>
             <Icon name="download" size={13} /> Exportar CSV
           </button>
-          <button className="btn btn-wine btn-sm" onClick={openNew}><Icon name="plus" size={13} /> Registrar depósito</button>
+          <button data-atajo="nuevo" title="Registrar depósito (N)" className="btn btn-wine btn-sm" onClick={openNew}><Icon name="plus" size={13} /> Registrar depósito <kbd className="kbd kbd-atajo">N</kbd></button>
         </div>
       </div>
 

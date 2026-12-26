@@ -112,7 +112,7 @@ export default function ProveedoresPage({ addToast }) {
           })), "proveedores.csv")}>
             <Icon name="download" size={13} /> Exportar CSV
           </button>
-          <button className="btn btn-wine btn-sm" onClick={openNew}><Icon name="plus" size={13} /> Nuevo proveedor</button>
+          <button data-atajo="nuevo" title="Nuevo proveedor (N)" className="btn btn-wine btn-sm" onClick={openNew}><Icon name="plus" size={13} /> Nuevo proveedor <kbd className="kbd kbd-atajo">N</kbd></button>
         </div>
       </div>
 

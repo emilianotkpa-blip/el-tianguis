@@ -163,7 +163,7 @@ export default function AperturaCaja({ user, sucursal, addToast, onListo, onDesp
                         value={contar ? totalConteo.toFixed(2) : monto}
                         readOnly={contar}
                         onChange={e => setMonto(e.target.value.replace(/[^0-9.]/g, ""))}
-                        onKeyDown={e => e.key === "Enter" && abrir()}
+                        onKeyDown={e => e.key === "Enter" && (e.preventDefault(), abrir())}
                         placeholder="0.00"
                         aria-label="Con cuánto empiezas"
                       />
@@ -197,7 +197,7 @@ export default function AperturaCaja({ user, sucursal, addToast, onListo, onDesp
                             <span className="ap-cont-den">Monedas</span>
                             <div className="ap-cont-input">
                               <span>$</span>
-                              <input inputMode="decimal" value={monedas} placeholder="0" onChange={e => setMonedas(e.target.value.replace(/[^0-9.]/g, ""))} onKeyDown={e => e.key === "Enter" && abrir()} />
+                              <input inputMode="decimal" value={monedas} placeholder="0" onChange={e => setMonedas(e.target.value.replace(/[^0-9.]/g, ""))} onKeyDown={e => e.key === "Enter" && (e.preventDefault(), abrir())} />
                             </div>
                             <span className="ap-cont-sub">en total</span>
                           </label>
@@ -309,7 +309,7 @@ function CerrarPendiente({ sucursal, turno, onCerrado }) {
         {!equipo.length && <input className="input" placeholder="Nombre de quien autoriza" value={quien} onChange={e => setQuien(e.target.value)} />}
       </div>
       <div className="ap-pendiente-fila">
-        <CampoFirma quien={quien} placeholder="Contraseña" value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === "Enter" && cerrar()} aria-label="Contraseña de quien autoriza" />
+        <CampoFirma quien={quien} placeholder="Contraseña" value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === "Enter" && (e.preventDefault(), cerrar())} aria-label="Contraseña de quien autoriza" />
         <button type="button" className="btn btn-wine" onClick={cerrar} disabled={enviando}>{enviando ? "Cerrando…" : "Cerrar ese día"}</button>
       </div>
       {err && <div className="ap-error"><Icon name="alert" size={14} /> {err}</div>}

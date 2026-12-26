@@ -359,7 +359,7 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
             ))}
             <div className="ct-gasto-nuevo">
               <input className="input" placeholder="Otro gasto (ej. agua)" value={gConcepto} onChange={e => setGConcepto(e.target.value)} />
-              <input className="input" inputMode="decimal" placeholder="$" value={gMonto} onChange={e => setGMonto(e.target.value.replace(/[^0-9.]/g, ""))} onKeyDown={e => e.key === "Enter" && agregarGasto()} />
+              <input className="input" inputMode="decimal" placeholder="$" value={gMonto} onChange={e => setGMonto(e.target.value.replace(/[^0-9.]/g, ""))} onKeyDown={e => e.key === "Enter" && (e.preventDefault(), agregarGasto())} />
               <button type="button" className="btn btn-default btn-sm" onClick={agregarGasto}><Icon name="plus" size={13} /></button>
             </div>
           </div>
@@ -396,11 +396,11 @@ export default function CortePanel({ user, sucursal, addToast, minimizado, onMin
                     <ElegirPersona value={recibe} onChange={v => { setRecibe(v); setErr(""); setTimeout(() => firmaRef.current?.querySelector("input[type=password]")?.focus(), 60) }} personas={equipo.filter(u => u.nombre !== c.quien)}
                       primeroDe={sucursal} placeholder="Busca a quien recibe" ariaLabel="Quién recibe la caja" abrirAlMontar />
                     <CampoFirma quien={recibe} placeholder={recibe ? `Contraseña de ${recibe.split(" ")[0]}` : "Contraseña de quien recibe"}
-                      value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === "Enter" && terminar()} aria-label="Contraseña de quien recibe" />
+                      value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === "Enter" && (e.preventDefault(), terminar())} aria-label="Contraseña de quien recibe" />
                   </>
                 ) : (
                   <CampoFirma quien={c.quien} placeholder={c.quien ? `Contraseña de ${c.quien.split(" ")[0]}` : "Contraseña de quien cierra"}
-                    value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === "Enter" && terminar()} aria-label="Contraseña de quien cierra" />
+                    value={pass} onChange={e => setPass(e.target.value)} onKeyDown={e => e.key === "Enter" && (e.preventDefault(), terminar())} aria-label="Contraseña de quien cierra" />
                 )}
               </motion.div>
             )}

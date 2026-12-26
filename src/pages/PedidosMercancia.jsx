@@ -9,6 +9,7 @@ import { SUCURSALES } from "../data"
 import { getCatalogo, getPedidosMercancia, postPedidoMercancia } from "../api"
 import { todayISO, fmtDateTime } from "../utils"
 import { coincide } from "../buscar"
+import { useRejillaTeclado } from "../teclado"
 
 // ── ESTADOS ────────────────────────────────────────────
 const ESTADOS = {
@@ -355,7 +356,7 @@ function ConfirmModal({ titulo, descripcion, usuarios, onConfirm, onCancel, pedi
             onChange={e => setPass(e.target.value)}
             placeholder="••••••••"
             className="pm-modal-input"
-            onKeyDown={e => e.key === "Enter" && submit()}
+            onKeyDown={e => e.key === "Enter" && (e.preventDefault(), submit())}
           />
         </div>
 
@@ -730,6 +731,12 @@ function SucursalView({ user, sucursal, usuarios, pedidos, onRefresh, addToast }
   const [saving,   setSaving]   = useState(false)
   const [loadProds, setLoadProds] = useState(false)
   const [eligiendo, setEligiendo] = useState(null)   // producto cuyo tamaño se está eligiendo
+  // Teclado en la solicitud nueva: buscador listo, ↓ a los productos, flechas
+  // entre ellos y Enter abre el tamaño.
+  const buscarRef = useRef(null)
+  const rejillaRef = useRef(null)
+  useRejillaTeclado({ ref: rejillaRef, selector: ".product-tile", searchRef: buscarRef, activo: mode === "new" && !eligiendo })
+  useEffect(() => { if (mode === "new") setTimeout(() => buscarRef.current?.focus(), 60) }, [mode])
 
   const sucObj = SUCURSALES.find(s => s.id === sucursal)
   // Match by sucursal id OR by any part of the name (e.g. "centro" matches "Tianguis Centro")
@@ -824,10 +831,10 @@ function SucursalView({ user, sucursal, usuarios, pedidos, onRefresh, addToast }
             <div className="filter-bar" style={{ marginBottom: 4 }}>
               <div className="search-input" style={{ flex: 1, maxWidth: 360 }}>
                 <Icon name="search" size={14} className="icon" />
-                <input placeholder="Buscar producto…" value={search} onChange={e => setSearch(e.target.value)} />
+                <input ref={buscarRef} placeholder="Buscar producto… (↓ para elegir)" value={search} onChange={e => setSearch(e.target.value)} autoComplete="off" />
               </div>
             </div>
-            <div className="products-grid">
+            <div className="products-grid" ref={rejillaRef}>
               {loadProds && <div style={{ gridColumn: "1/-1", padding: 48, textAlign: "center", color: "var(--text-muted)" }}>Cargando…</div>}
               {filtered.map(p => {
                 const pres    = presentacionesDeBodega(p)
@@ -963,8 +970,8 @@ function SucursalView({ user, sucursal, usuarios, pedidos, onRefresh, addToast }
           <p className="page-subtitle">{sucObj?.name ?? sucursal}</p>
         </div>
         <div className="page-actions">
-          <button className="btn btn-wine btn-sm" onClick={() => setMode("new")}>
-            <Icon name="plus" size={13} /> Nueva solicitud
+          <button data-atajo="nuevo" title="Nueva solicitud (N)" className="btn btn-wine btn-sm" onClick={() => setMode("new")}>
+            <Icon name="plus" size={13} /> Nueva solicitud <kbd className="kbd kbd-atajo">N</kbd>
           </button>
         </div>
       </div>

@@ -448,7 +448,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                 placeholder="Escanea o busca por nombre o código…"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                onKeyDown={e => { if (e.key === "Enter") onEnterBusqueda() }}
+                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); onEnterBusqueda() } }}
               />
               <span className="vr-search-scan"><Icon name="barcode" size={15} /></span>
               <button type="button" className="btn btn-default btn-sm vr-libre-btn" onClick={() => setLibreAbierto(search.trim())} title="Cobrar algo que no está en el catálogo">

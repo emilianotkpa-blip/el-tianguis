@@ -100,7 +100,20 @@ export default function Select({
   const onKeyDown = (e) => {
     if (disabled) return
     if (!open) {
-      if (["Enter", " ", "ArrowDown", "ArrowUp"].includes(e.key)) { e.preventDefault(); setOpen(true) }
+      // Dentro de una ventana o formulario, ↓ ↑ pasan al campo siguiente
+      // (lo hace teclasFormulario) y ← → cambian la opción sin abrir la lista.
+      const enFormulario = !!wrapRef.current?.closest(".modal, [role=\"dialog\"], .ct-panel, .pm-modal, [data-teclas]")
+      if (enFormulario && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+        e.preventDefault()
+        const usables = options.filter(o => !o.disabled)
+        if (!usables.length) return
+        const k = usables.findIndex(o => String(o.value) === String(value))
+        const sig = usables[(k + (e.key === "ArrowRight" ? 1 : -1) + usables.length) % usables.length]
+        onChange?.({ target: { value: sig.value } })
+        return
+      }
+      const abre = enFormulario ? ["Enter", " "] : ["Enter", " ", "ArrowDown", "ArrowUp"]
+      if (abre.includes(e.key)) { e.preventDefault(); setOpen(true) }
       return
     }
     if (e.key === "Escape") { e.preventDefault(); setOpen(false); return }

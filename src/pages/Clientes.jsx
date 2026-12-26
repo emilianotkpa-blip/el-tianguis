@@ -87,7 +87,7 @@ export default function ClientesPage({ addToast }) {
           <button className="btn btn-default btn-sm" onClick={() => exportCSV(clientes.map((c) => ({ Nombre: c.Nombre, RFC: c.RFC, Tipo: c.Tipo, Telefono: c.Telefono, Email: c.Email, Direccion: c.Direccion })), "clientes.csv")}>
             <Icon name="download" size={13} /> Exportar CSV
           </button>
-          <button className="btn btn-wine btn-sm" onClick={openNew}><Icon name="plus" size={13} /> Nuevo cliente</button>
+          <button data-atajo="nuevo" title="Nuevo cliente (N)" className="btn btn-wine btn-sm" onClick={openNew}><Icon name="plus" size={13} /> Nuevo cliente <kbd className="kbd kbd-atajo">N</kbd></button>
         </div>
       </div>
 

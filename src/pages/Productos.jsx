@@ -88,7 +88,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
         <input autoFocus type="number" step="0.01" value={inline.value}
           onChange={(e) => setInline((s) => ({ ...s, value: e.target.value }))}
           onBlur={commitInline}
-          onKeyDown={(e) => { if (e.key === "Enter") commitInline(); if (e.key === "Escape") setInline(null) }}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitInline() }; if (e.key === "Escape") setInline(null) }}
           style={{ width: 80, textAlign: "right", fontSize: 12, padding: "2px 4px" }}
         />
       )
@@ -533,7 +533,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
           <button className={`btn btn-sm ${verGrupos ? "btn-wine" : "btn-default"}`} onClick={() => setVerGrupos(v => !v)} aria-pressed={verGrupos}>
             <Icon name="box" size={13} /> Grupos{gruposNombres.length ? ` (${gruposNombres.length})` : ""}
           </button>
-          <button className="btn btn-wine btn-sm" onClick={openNew}><Icon name="plus" size={13} /> Nuevo producto</button>
+          <button data-atajo="nuevo" title="Nuevo producto (N)" className="btn btn-wine btn-sm" onClick={openNew}><Icon name="plus" size={13} /> Nuevo producto <kbd className="kbd kbd-atajo">N</kbd></button>
         </div>
       </div>
 

@@ -115,7 +115,7 @@ export default function DevolucionModal({ sucursal, user, onClose, addToast }) {
         <div className="dev-buscar">
           <input ref={folioRef} value={folio} autoComplete="off" name="devolucion-folio"
             onChange={e => setFolio(e.target.value.toUpperCase())}
-            onKeyDown={e => e.key === "Enter" && buscar()}
+            onKeyDown={e => e.key === "Enter" && (e.preventDefault(), buscar())}
             placeholder="Escanea o escribe el folio del ticket (F-2026-0120)" />
           <button className="btn btn-wine" onClick={buscar} disabled={buscando || !folio.trim()}>
             <Icon name="search" size={13} /> {buscando ? "Buscando…" : "Buscar"}
@@ -187,7 +187,7 @@ export default function DevolucionModal({ sucursal, user, onClose, addToast }) {
                   <ElegirPersona value={quien} onChange={setQuien} personas={personas} primeroDe={sucursal}
                     placeholder="¿Quién autoriza?" ariaLabel="Quién autoriza la devolución" />
                   <CampoFirma value={pass} quien={quien} onChange={e => setPass(e.target.value)}
-                    onKeyDown={e => e.key === "Enter" && confirmar()}
+                    onKeyDown={e => e.key === "Enter" && (e.preventDefault(), confirmar())}
                     placeholder="Contraseña de quien autoriza" aria-label="Contraseña de quien autoriza" />
                 </div>
 

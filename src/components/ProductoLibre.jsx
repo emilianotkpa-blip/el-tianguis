@@ -29,7 +29,7 @@ export default function ProductoLibre({ open, nombreInicial = "", onAgregar, onC
     onAgregar({ nombre: nombre.trim(), precio: p, qty: q })
     onClose()
   }
-  const alEnter = (e) => { if (e.key === "Enter") agregar() }
+  const alEnter = (e) => { if (e.key === "Enter") { e.preventDefault(); agregar() } }
 
   return (
     <Modal
