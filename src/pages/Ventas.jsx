@@ -164,8 +164,9 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     setCart(c => {
       const next = [...c]
       for (const item of sharedCart) {
-        const ex = next.find(it => it.key === item.key)
-        if (ex) { ex.qty += item.qty } else { next.push(item) }
+        // Cada pesada trae su propia clave: si ya está, es la misma pesada
+        // (el efecto puede correr dos veces) y no se vuelve a sumar
+        if (!next.some(it => it.key === item.key)) next.push(item)
       }
       return next
     })

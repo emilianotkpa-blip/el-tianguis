@@ -1,6 +1,7 @@
 import { useState, useRef, useEffect, useLayoutEffect, useId } from "react"
 import { createPortal } from "react-dom"
 import Icon from "./Icon"
+import { coincide } from "../buscar"
 
 // Desplegable propio. Sustituye al <select> nativo para que el menú siga el
 // lenguaje visual del sistema (vidrio, opciones altas, animación).
@@ -21,6 +22,12 @@ export default function Select({
   const [open, setOpen] = useState(false)
   const [activo, setActivo] = useState(-1)      // opción resaltada por teclado
   const [pos, setPos] = useState(null)          // posición fija del menú (portal)
+  // Lo que se escribe con la lista abierta (o sobre el campo) la filtra:
+  // funciona como buscador sin tener que entrar a ningún buscador
+  const [consulta, setConsulta] = useState("")
+  const visibles = consulta.trim()
+    ? options.filter(o => coincide(consulta, String(o.label ?? ""), String(o.hint ?? "")))
+    : options
   const wrapRef = useRef(null)
   const listRef = useRef(null)
   const id = useId()
@@ -62,7 +69,7 @@ export default function Select({
     if (!open) return
     const r = wrapRef.current?.getBoundingClientRect()
     if (!r) return
-    const alto = Math.min(options.length * 46 + 10, 280)
+    const alto = Math.min(options.length * 46 + 10 + (options.length > 6 ? 44 : 0), 280)
     const cabeAbajo = r.bottom + alto <= window.innerHeight - 12
     const arriba = !cabeAbajo && r.top > alto
     setPos({
@@ -73,8 +80,13 @@ export default function Select({
       maxHeight: arriba ? r.top - 18 : window.innerHeight - r.bottom - 18,
       arriba,
     })
-    setActivo(idxSeleccionada >= 0 ? idxSeleccionada : 0)
+    setActivo(idxSeleccionada >= 0 && !consulta ? idxSeleccionada : 0)
   }, [open, options.length, idxSeleccionada])
+
+  // Al cerrar se olvida la búsqueda; al cambiarla, la primera coincidencia
+  // queda resaltada
+  useEffect(() => { if (!open) setConsulta("") }, [open])
+  useEffect(() => { if (consulta) setActivo(0) }, [consulta])
 
   // Mantener a la vista la opción resaltada.
   // Se mueve el scroll del menú a mano: scrollIntoView arrastraría también a
@@ -97,8 +109,17 @@ export default function Select({
     wrapRef.current?.querySelector(".select-trigger")?.focus()
   }
 
+  const esLetra = (e) => e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey
   const onKeyDown = (e) => {
     if (disabled) return
+    // Escribir abre la lista (si estaba cerrada) y filtra
+    if (esLetra(e) && !(e.key === " " && !consulta)) {
+      e.preventDefault()
+      setConsulta(c => c + e.key)
+      if (!open) setOpen(true)
+      return
+    }
+    if (open && e.key === "Backspace") { e.preventDefault(); setConsulta(c => c.slice(0, -1)); return }
     if (!open) {
       // Dentro de una ventana o formulario, ↓ ↑ pasan al campo siguiente
       // (lo hace teclasFormulario) y ← → cambian la opción sin abrir la lista.
@@ -116,27 +137,33 @@ export default function Select({
       if (abre.includes(e.key)) { e.preventDefault(); setOpen(true) }
       return
     }
-    if (e.key === "Escape") { e.preventDefault(); setOpen(false); return }
+    if (e.key === "Escape") {
+      e.preventDefault()
+      if (consulta) setConsulta("")     // primero borra la búsqueda, luego cierra
+      else setOpen(false)
+      return
+    }
     if (e.key === "Tab") { setOpen(false); return }
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault()
-      if (options[activo]) elegir(options[activo])
+      if (visibles[activo]) elegir(visibles[activo])
       return
     }
     const salto = { ArrowDown: 1, ArrowUp: -1 }[e.key]
     if (salto) {
       e.preventDefault()
+      if (!visibles.length) return
       let i = activo
       // Saltar las opciones deshabilitadas
-      for (let n = 0; n < options.length; n++) {
-        i = (i + salto + options.length) % options.length
-        if (!options[i].disabled) break
+      for (let n = 0; n < visibles.length; n++) {
+        i = (i + salto + visibles.length) % visibles.length
+        if (!visibles[i].disabled) break
       }
       setActivo(i)
       return
     }
     if (e.key === "Home") { e.preventDefault(); setActivo(0) }
-    if (e.key === "End")  { e.preventDefault(); setActivo(options.length - 1) }
+    if (e.key === "End")  { e.preventDefault(); setActivo(visibles.length - 1) }
   }
 
   return (
@@ -177,7 +204,19 @@ export default function Select({
           ref={listRef}
           aria-activedescendant={activo >= 0 ? `${id}-op-${activo}` : undefined}
         >
-          {options.map((op, i) => (
+          {(consulta || options.length > 6) && (
+            <div className={"select-buscar" + (consulta ? " con-texto" : "")} aria-live="polite">
+              <Icon name="search" size={13} />
+              {consulta
+                ? <span className="select-buscar-texto">{consulta}<span className="select-cursor" /></span>
+                : <span className="select-buscar-ayuda">Escribe para buscar…</span>}
+              {consulta && <span className="select-buscar-n">{visibles.length}</span>}
+            </div>
+          )}
+          {consulta && visibles.length === 0 && (
+            <div className="select-vacio">Nada coincide con «{consulta}»</div>
+          )}
+          {visibles.map((op, i) => (
             <div
               key={`${op.value}-${i}`}
               id={`${id}-op-${i}`}

@@ -11,6 +11,9 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
   const [bolsaSel, setBolsaSel]   = useState(null)
   const [gramos, setGramos]       = useState(0)
   const [gramosManual, setGramosManual] = useState("")
+  // Manual: por gramos, o por precio ("dame 10 pesos") y se calcula el peso
+  const [modo, setModo]           = useState("gramos")
+  const [pesosManual, setPesosManual] = useState("")
   const [conectada, setConectada] = useState(false)
   const [suc, setSuc]             = useState(sucursalActiva || "centro")
   const [busqueda, setBusqueda]   = useState("")
@@ -89,9 +92,19 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
     return pKilo?.precio > 0 ? pKilo.precio : 0
   }
 
-  const pesoActivo  = conectada ? gramos : (parseFloat(gramosManual) || 0)
   const pgCentavo   = precioGramo(bolsaSel)
-  const precioTotal = pgCentavo * pesoActivo
+  const porPrecio   = !conectada && modo === "precio"
+  const pesosPedidos = parseFloat(pesosManual) || 0
+  const pesoActivo  = conectada ? gramos
+    : porPrecio ? (pgCentavo > 0 ? Math.round(pesosPedidos / pgCentavo) : 0)
+    : (parseFloat(gramosManual) || 0)
+  // Por precio se cobra exactamente lo que pidió el cliente
+  const precioTotal = porPrecio ? pesosPedidos : pgCentavo * pesoActivo
+
+  const cambiarModo = (m) => {
+    setModo(m)
+    setTimeout(() => gramosRef.current?.focus(), 0)
+  }
   const stockDisp   = bolsaSel ? (bolsaSel.stock[suc] ?? 0) : 0
 
   // Escáner / buscador: Enter con código exacto selecciona la bolsa automáticamente
@@ -126,7 +139,8 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
       sku:       bolsaSel.sku,
       name:      bolsaSel.name,
       presId:    `detalle_${ts}`,
-      presLabel: `Al detalle (${pesoActivo} g)`,
+      // Los gramos no se imprimen en la nota (siguen en factor para el stock)
+      presLabel: "Al detalle",
       precio:    precioTotal,
       factor:    pesoActivo,
       nivel:     "gramo",
@@ -136,6 +150,7 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
     }
     onAddToVentas(item)
     setGramosManual("")
+    setPesosManual("")
     setTimeout(() => busRef.current?.focus(), 0)
   }
 
@@ -178,7 +193,7 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
         </div>
       </div>
 
-      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16, maxWidth: 900, margin: "0 auto" }}>
+      <div className="bal-grid">
 
         {/* Panel izquierdo: selector de bolsa */}
         <div className="card" style={{ display: "flex", flexDirection: "column" }}>
@@ -205,7 +220,7 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
             {bolsas.length === 0
               ? <div style={{ color: "var(--text-muted)", fontSize: 13 }}>No hay productos que se vendan por peso. Da de alta bolsas o rollos primero.</div>
               : (
-                <div ref={listaRef} onKeyDown={teclaLista} style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 420, overflowY: "auto", paddingRight: 2 }}>
+                <div ref={listaRef} onKeyDown={teclaLista} style={{ display: "flex", flexDirection: "column", gap: 6, maxHeight: 340, overflowY: "auto", paddingRight: 2 }}>
                   {bolsasFiltradas.length === 0
                     ? <div style={{ color: "var(--text-muted)", fontSize: 13, padding: "8px 0" }}>Sin resultados para "{busqueda}"</div>
                     : bolsasFiltradas.map(b => {
@@ -219,13 +234,13 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
                             onClick={() => elegir(b)}
                             style={{
                               display: "flex", justifyContent: "space-between", alignItems: "center",
-                              padding: "10px 14px", borderRadius: 8, border: `1px solid ${sel ? "var(--wine-600)" : "var(--border)"}`,
+                              padding: "7px 11px", borderRadius: 8, border: `1px solid ${sel ? "var(--wine-600)" : "var(--border)"}`,
                               background: sel ? "rgba(114,24,42,.08)" : "var(--bg-sunken)",
                               cursor: "pointer", textAlign: "left", flexShrink: 0,
                             }}
                           >
                             <div>
-                              <div style={{ fontWeight: 600, fontSize: 14 }}>{b.name}</div>
+                              <div style={{ fontWeight: 600, fontSize: 13 }}>{b.name}</div>
                               <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
                                 Cód. {b.sku} · Stock: {b.stock[suc] ?? 0} g
                               </div>
@@ -259,31 +274,41 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
                 ? (
                   <div className="peso-display">
                     <div className="peso-num">{gramos}</div>
-                    <div style={{ fontSize: 18, color: "var(--text-muted)", marginBottom: 8 }}>gramos</div>
+                    <div style={{ fontSize: 14, color: "var(--text-muted)", marginBottom: 6 }}>gramos</div>
                     <div className="peso-live"><span className="peso-live-dot" />Leyendo báscula en tiempo real</div>
                   </div>
                 )
                 : (
                   <div>
-                    <div style={{ fontSize: 12, color: "var(--warn)", marginBottom: 12 }}>
-                      Báscula no detectada — ingresa el peso manualmente
+                    <div className="bal-aviso">Báscula no detectada: captura a mano</div>
+                    <div className="range-toggle bal-modo" role="group" aria-label="Capturar por">
+                      <button type="button" className={modo === "gramos" ? "active" : ""} onClick={() => cambiarModo("gramos")}>Por gramos <kbd className="kbd">G</kbd></button>
+                      <button type="button" className={modo === "precio" ? "active" : ""} onClick={() => cambiarModo("precio")}>Por precio <kbd className="kbd">$</kbd></button>
                     </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, justifyContent: "center" }}>
+                    <div className="bal-captura">
+                      {porPrecio && <span className="bal-unidad">$</span>}
                       <input
-                        type="number" min="0" step="1"
-                        value={gramosManual}
-                        onChange={e => setGramosManual(e.target.value)}
+                        key={modo}
+                        type="number" min="0" step={porPrecio ? "0.5" : "1"}
+                        value={porPrecio ? pesosManual : gramosManual}
+                        onChange={e => (porPrecio ? setPesosManual : setGramosManual)(e.target.value)}
                         placeholder="0"
                         ref={gramosRef}
                         onKeyDown={e => {
                           if (e.key === "Enter") { e.preventDefault(); agregar() }
                           if (e.key === "Escape") { e.preventDefault(); busRef.current?.focus() }
+                          // $ o P cambian a precio; G a gramos
+                          if (e.key === "$" || e.key === "p" || e.key === "P") { e.preventDefault(); cambiarModo("precio") }
+                          if (e.key === "g" || e.key === "G") { e.preventDefault(); cambiarModo("gramos") }
                         }}
-                        title="Enter agrega a la nota · Esc regresa al buscador"
-                        style={{ width: 120, fontSize: 32, textAlign: "center", fontFamily: "var(--font-mono)", fontWeight: 700 }}
+                        title="Enter agrega a la nota · $ por precio · G por gramos · Esc regresa al buscador"
+                        className="bal-input"
                       />
-                      <span style={{ fontSize: 18, color: "var(--text-muted)" }}>g</span>
+                      {!porPrecio && <span className="bal-unidad">g</span>}
                     </div>
+                    {porPrecio && pesosPedidos > 0 && pgCentavo > 0 && (
+                      <div className="bal-equivale">= {pesoActivo.toLocaleString("es-MX")} g</div>
+                    )}
                   </div>
                 )
               }
@@ -292,14 +317,14 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
 
           {/* Precio calculado */}
           <div className="card" style={{ background: bolsaSel && pesoActivo > 0 ? "var(--bg-card)" : "var(--bg-sunken)" }}>
-            <div className="card-body" style={{ textAlign: "center", padding: 24 }}>
+            <div className="card-body" style={{ textAlign: "center", padding: 14 }}>
               {bolsaSel && pesoActivo > 0 && pgCentavo > 0
                 ? (
                   <>
                     <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 4 }}>
-                      {pesoActivo} g × ${pgCentavo.toFixed(4)}/g
+                      {porPrecio ? `${fmtMoney(pesosPedidos)} ÷ $${pgCentavo.toFixed(4)}/g = ${pesoActivo} g` : `${pesoActivo} g × $${pgCentavo.toFixed(4)}/g`}
                     </div>
-                    <div style={{ fontSize: 52, fontWeight: 900, fontFamily: "var(--font-mono)", color: "var(--ok)", lineHeight: 1 }}>
+                    <div style={{ fontSize: 34, fontWeight: 800, fontFamily: "var(--font-mono)", color: "var(--ok)", lineHeight: 1 }}>
                       {fmtMoney(precioTotal)}
                     </div>
                     <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
@@ -314,7 +339,7 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
                 )
                 : (
                   <div style={{ color: "var(--text-muted)", fontSize: 13, padding: "12px 0" }}>
-                    {!bolsaSel ? "Selecciona un producto" : pesoActivo <= 0 ? "Esperando peso…" : "Este producto no tiene precio por peso configurado"}
+                    {!bolsaSel ? "Selecciona un producto" : pesoActivo <= 0 ? (porPrecio ? "Escribe cuánto quiere en pesos…" : "Esperando peso…") : "Este producto no tiene precio por peso configurado"}
                   </div>
                 )
               }
@@ -325,7 +350,7 @@ export default function BalanzaPage({ addToast, user, sucursalActiva, sharedCart
           <button
             ref={agregarRef}
             className="btn btn-wine"
-            style={{ fontSize: 16, padding: "14px 0", borderRadius: 10 }}
+            style={{ fontSize: 14, padding: "10px 0", borderRadius: 9 }}
             disabled={!bolsaSel || pesoActivo <= 0 || precioTotal <= 0}
             onClick={agregar}
           >
