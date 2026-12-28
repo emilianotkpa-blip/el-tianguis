@@ -40,7 +40,7 @@ function buildPresFromTipo(tipoId) {
   return cfg.presentaciones.map(p => ({ ...p, precio: "", codigoBarras: "" }))
 }
 
-export default function ProductosPage({ addToast, sucursalActiva }) {
+export default function ProductosPage({ addToast, user, sucursalActiva }) {
   const [productos, setProductos] = useState([])
   const [loading, setLoading]     = useState(true)
   const [error, setError]         = useState(null)
@@ -900,6 +900,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
                     key={editing._id}
                     producto={editing}
                     sucursalInicial={SUCURSALES.find(s => s.id === sucursalActiva)?.short}
+                    user={user}
                     addToast={addToast}
                     onAplicado={refrescarStock}
                     notaIdle=""

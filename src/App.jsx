@@ -469,7 +469,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
       case "ventas":             return esTodas(user.sucursal)
         ? <ElegirSucursal variante="pantalla" accion="crear notas" onElegir={onCambiarSucursalDirecto} />
         : <VentasPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} preloadedCatalogo={preloadedData?.catalogo} preloadedClientes={preloadedData?.clientes} sharedCart={sharedCart} clearSharedCart={() => setSharedCart([])} onIrACaja={() => setPage("caja")} />
-      case "productos":          return <ProductosPage addToast={addToast} sucursalActiva={sucursalParaOperar(user.sucursal)} />
+      case "productos":          return <ProductosPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} />
       case "facturas":           return puedeVer(user, "gerente")
                                    ? <FacturasPage addToast={addToast} />
                                    : <SinPermiso />
