@@ -49,6 +49,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
   const [factF, setFactF]         = useState("todos")
   const [fotoF, setFotoF]         = useState("todas")
   const [precioF, setPrecioF]     = useState("todos")   // todos · act (precio actualizado en ventas) · sin
+  const [estadoF, setEstadoF]     = useState("todos")   // todos · ok · low · out (stock total, como la columna Estado)
   const [editing, setEditing]     = useState(null)
   const [showNew, setShowNew]     = useState(false)
   const [invAbierto, setInvAbierto] = useState(false)
@@ -287,8 +288,20 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
     .sort((a, b) => `${b.fecha} ${b.hora ?? ""}`.localeCompare(`${a.fecha} ${a.hora ?? ""}`))[0] ?? null
   const totalActualizados = useMemo(() => productos.filter(p => ultimaMarca(p)).length, [productos])
 
+  // Mismo criterio que la columna Estado: el stock de las tres sucursales junto
+  const estadoDe = (p) => {
+    const total = (p.stock?.centro ?? 0) + (p.stock?.repostero ?? 0) + (p.stock?.bodega ?? 0)
+    return total <= 0 ? "out" : total < p.min ? "low" : "ok"
+  }
+  const conteoEstados = useMemo(() => {
+    const c = { ok: 0, low: 0, out: 0 }
+    productos.forEach(p => { c[estadoDe(p)]++ })
+    return c
+  }, [productos])
+
   const filtered = useMemo(() => {
     const lista = productos.filter((p) => {
+      if (estadoF !== "todos" && estadoDe(p) !== estadoF) return false
       if (precioF === "act" && !ultimaMarca(p)) return false
       if (precioF === "sin" && ultimaMarca(p)) return false
       if (tipoFiltro !== "all" && p.tipo !== tipoFiltro) return false
@@ -310,7 +323,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
       lista.sort((a, b) => llave(b).localeCompare(llave(a)))
     }
     return lista
-  }, [productos, search, tipoFiltro, factF, fotoF, precioF])
+  }, [productos, search, tipoFiltro, factF, fotoF, precioF, estadoF])
 
   // Avance de fotos: cuenta dentro del tipo elegido, para poder ir por tandas
   // ("Contenedores: 12 de 35 con foto")
@@ -321,7 +334,7 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const paged      = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
-  useMemo(() => setPage(1), [search, tipoFiltro, factF, fotoF, precioF])
+  useMemo(() => setPage(1), [search, tipoFiltro, factF, fotoF, precioF, estadoF])
 
   // ── Cambio de tipo ────────────────────────────────────
   const handleTipoChange = (nuevoTipo) => {
@@ -638,6 +651,18 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
               options={tipos.map((t) => ({ value: t.id, label: t.name }))}
             />
             <Select
+              value={estadoF}
+              onChange={(e) => setEstadoF(e.target.value)}
+              className="select-filtro"
+              ariaLabel="Filtrar por estado de stock"
+              options={[
+                { value: "todos", label: "Todos los estados" },
+                { value: "ok",    label: `Normal (${conteoEstados.ok})` },
+                { value: "low",   label: `Stock bajo (${conteoEstados.low})` },
+                { value: "out",   label: `Agotado (${conteoEstados.out})` },
+              ]}
+            />
+            <Select
               value={factF}
               onChange={(e) => setFactF(e.target.value)}
               className="select-filtro"
@@ -837,17 +862,32 @@ export default function ProductosPage({ addToast, sucursalActiva }) {
                 type="button"
                 className={"inv-edicion-cabeza" + (invAbierto ? " abierto" : "")}
                 onClick={() => setInvAbierto(v => !v)}
+                aria-expanded={invAbierto}
               >
-                <Icon name="warehouse" size={14} />
-                <span className="inv-edicion-titulo">Inventario</span>
-                <span className="inv-edicion-stock">
-                  {SUCURSALES.map(su => (
-                    <span key={su.id}>
-                      {su.short} <strong>{fmtBase(editing.stock?.[su.id] ?? 0, editing.unidadBase)}</strong>
-                    </span>
-                  ))}
+                <span className="inv-edicion-icono"><Icon name="warehouse" size={18} /></span>
+                <span className="inv-edicion-textos">
+                  <span className="inv-edicion-titulo">Inventario</span>
+                  <span className="inv-edicion-sub">
+                    {invAbierto ? "Captura la entrada, salida o traspaso abajo" : "Agrega o ajusta existencias aquí mismo, sin ir a Inventarios"}
+                  </span>
                 </span>
-                <Icon name={invAbierto ? "chevronDown" : "chevronRight"} size={13} />
+                <span className="inv-edicion-stock">
+                  {SUCURSALES.map(su => {
+                    const v = editing.stock?.[su.id] ?? 0
+                    const est = v <= 0 ? "out" : v < editing.min ? "low" : "ok"
+                    return (
+                      <span key={su.id} className={"inv-chip " + est} title={est === "out" ? "Agotado" : est === "low" ? "Stock bajo" : "Normal"}>
+                        <span className="inv-chip-suc">{su.short}</span>
+                        <strong>{fmtBase(v, editing.unidadBase)}</strong>
+                      </span>
+                    )
+                  })}
+                </span>
+                <span className="inv-edicion-cta">
+                  {invAbierto
+                    ? <><Icon name="chevronDown" size={13} /> Ocultar</>
+                    : <><Icon name="plus" size={13} /> Agregar inventario</>}
+                </span>
               </button>
 
               {invAbierto && (

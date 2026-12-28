@@ -448,7 +448,7 @@ export default function InventariosPage({ addToast, sucursalActiva, user }) {
             />
             <Select
               value={statusFilter}
-              onChange={(e) => setStatus(e.target.value)}
+              onChange={(e) => { setStatus(e.target.value); setPage(1) }}
               className="select-filtro"
               ariaLabel="Filtrar por estado de stock"
               options={[
