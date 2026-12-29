@@ -12,6 +12,7 @@ import { getCatalogo, postNota, crearBorrador, confirmarNota, cancelarBorrador, 
 import PrecioEditable, { NubeActualizado } from "../components/PrecioEditable"
 import ProductoLibre from "../components/ProductoLibre"
 import BasculaPanel, { sePesa } from "../components/BasculaPanel"
+import ClienteEntrega from "../components/ClienteEntrega"
 import { puedeEditarPrecios } from "../../shared/roles"
 import { fmtMoney, fmtBase, todayISO, tipoLabel, precioMenudeo } from "../utils"
 import { evaluarPromos, sugerenciasPromos, describirRegla, simularRegla, soloProductos } from "../promos"
@@ -72,6 +73,8 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   const [suc, setSuc]             = useState(sucursalActiva || "centro")
   const [cart, setCart]           = useState([])
   const [cliente, setCliente]     = useState("Mostrador")
+  // Se le lleva: { surte, fechaEntrega, horaEntrega, direccion, notas } o null
+  const [domicilio, setDomicilio] = useState(null)
   const [saving, setSaving]       = useState(false)
   const [folio, setFolio]         = useState(null)
   const [notaEnviada, setNotaEnviada] = useState(null)
@@ -148,6 +151,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
         setFolio(d.folio)
         setBorradorId(d.borradorId)
         if (d.cliente) setCliente(d.cliente)
+        if (d.domicilio) setDomicilio(d.domicilio)
         if (d.suc) setSuc(d.suc)
       }
     } catch {}
@@ -156,9 +160,9 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   // Persistir borrador en sessionStorage cuando cambia el carrito
   useEffect(() => {
     if (cart.length > 0 && borradorId) {
-      sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ cart, folio, borradorId, cliente, suc }))
+      sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ cart, folio, borradorId, cliente, suc, domicilio }))
     }
-  }, [cart, folio, borradorId, cliente, suc])
+  }, [cart, folio, borradorId, cliente, suc, domicilio])
 
   // Cuando el buscador pierde el foco y no fue hacia un input/modal,
   // lo devolvemos al buscador para que el escáner siempre aterrice ahí
@@ -703,7 +707,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     creatingRef.current = false
     setCart([]); setStep(0); setFolio(null); setNotaEnviada(null)
     setFolioImpreso(false)
-    setCliente("Mostrador")
+    setCliente("Mostrador"); setDomicilio(null)
     setSearch(""); setCat("all")
     getCatalogo().then(setProductos).catch(() => {})
   }, [borradorId, user?.email])
@@ -734,6 +738,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
         await confirmarNota(borradorId, {
           cliente, vendedor: user?.name ?? "Vendedor",
           items: [...itemsPayload(), ...promosPayload()], pagos: [], subtotal, iva, total,
+          domicilio,
         })
         resultFolio = folio
         resultId    = borradorId
@@ -742,6 +747,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
           fecha: todayISO(), cliente,
           vendedor: user?.name ?? "Vendedor", sucursal: suc,
           items: [...itemsPayload(), ...promosPayload()], pagos: [], subtotal, iva, total,
+          domicilio: domicilio ?? undefined,
         })
         resultFolio = r.folio
         resultId    = r.id
@@ -804,12 +810,14 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   const verifRef = useRef(null)
   useEffect(() => {
     if (step !== 1) return
-    const controles = () => [...(verifRef.current?.querySelectorAll(".verif-ctl, .verif-cliente button.select-trigger, .verif-cliente > .select-wrap > button") ?? [])]
+    const controles = () => [...(verifRef.current?.querySelectorAll(".verif-ctl, .verif-cliente button.select-trigger, .verif-cliente .select-wrap > button, .verif-cliente .ce-check input") ?? [])]
       .filter((el, i, a) => a.indexOf(el) === i && !el.disabled)
     const t = setTimeout(() => verifRef.current?.querySelector(".verif-enviar")?.focus(), 60)
     const onKey = (e) => {
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight" && e.key !== "Tab") return
       if (document.querySelector(".select-menu")) return
+      // En los datos de la entrega las flechas mueven el cursor del campo
+      if (document.activeElement?.closest?.(".ce-entrega")) return
       const lista = controles()
       if (!lista.length) return
       // Orden en pantalla: de izquierda a derecha y de arriba abajo
@@ -929,18 +937,9 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
           </div>
           <div className="card" style={{ position: "sticky", bottom: 0 }}>
             <div className="card-body" style={{ padding: "12px 16px" }}>
-              <div className="verif-cliente" style={{ display: "flex", alignItems: "center", gap: 10, marginBottom: 10 }}>
-                <label style={{ fontSize: 12, color: "var(--text-muted)", whiteSpace: "nowrap" }}>Cliente</label>
-                <Select
-                  value={cliente}
-                  onChange={e => setCliente(e.target.value)}
-                  style={{ flex: 1 }}
-                  ariaLabel="Cliente de la nota"
-                  options={[
-                    { value: "Mostrador", label: "Mostrador" },
-                    ...clientes.map(c => ({ value: c.Nombre, label: c.Nombre })),
-                  ]}
-                />
+              <div className="verif-cliente" style={{ marginBottom: 10 }}>
+                <ClienteEntrega clientes={clientes} cliente={cliente} onCliente={setCliente}
+                  domicilio={domicilio} onDomicilio={setDomicilio} sucursal={suc} />
               </div>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
                 <div style={{ fontSize: 13, color: "var(--text-muted)" }}>

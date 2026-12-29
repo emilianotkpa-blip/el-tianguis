@@ -2783,10 +2783,50 @@ app.get("/api/stock-comprometido", async (req, res) => {
 })
 
 // Confirmar borrador → pasa a en_caja con items y totales finales
+// ── Entrega a domicilio desde Ventas / Venta rápida ──────
+// Si la nota es de un cliente y "se le lleva", la nota guarda de qué sucursal
+// sale, cuándo y a dónde. Al cobrarla se crea el pedido en Pedidos Clientes
+// (ligado por folio) sin volver a descontar: el inventario ya lo bajó el cobro.
+function limpiaDomicilio(d) {
+  if (!d || typeof d !== "object" || d.seLeLleva === false) return null
+  const fecha = /^\d{4}-\d{2}-\d{2}$/.test(String(d.fechaEntrega ?? "")) ? d.fechaEntrega : null
+  const hora  = /^\d{2}:\d{2}/.test(String(d.horaEntrega ?? "")) ? String(d.horaEntrega).slice(0, 5) : null
+  const txt = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n)
+  return { surte: normalizaSucursal(d.surte) || null, fechaEntrega: fecha, horaEntrega: hora,
+    direccion: txt(d.direccion, 200), notas: txt(d.notas, 300) }
+}
+// Campo para la nota: solo si la columna existe (se crea sola la primera vez)
+async function campoDomicilio(domicilio, siempre = false) {
+  const d = limpiaDomicilio(domicilio)
+  if (!d && !siempre) return {}
+  if (!(await asegurarColumna(T.ventas, "Domicilio", "LongText"))) return {}
+  return { Domicilio: d ? JSON.stringify(d) : null }
+}
+async function pedidoDesdeNota(nota, dom, sucCobro, sucSurte) {
+  if (!T.pedidosClientes || !nota?.Folio) return null
+  const ya = await nocoGet(T.pedidosClientes, `&where=(Folio,eq,${nota.Folio})&limit=1`)
+  if (ya.length) return ya[0]
+  const items = jsonDe(nota.Items_JSON, []).filter(i => i && i.tipo !== "descuento").map(i => ({
+    sku: i.sku, nombre: i.name ?? i.nombre, presId: i.presId, presLabel: i.presLabel ?? "",
+    factor: i.factor, precio: Number(i.precio) || 0, qty: i.qty,
+  }))
+  const r = await nocoPost(T.pedidosClientes, {
+    Folio: nota.Folio, Fecha: fechaNegocio(), Cliente: nota.Cliente,
+    Sucursal: columnaSucursal(sucSurte), Estado: "preparando",
+    FechaEntrega: dom.fechaEntrega ?? fechaNegocio(), Total: Number(nota.Total) || 0,
+    Items_JSON: JSON.stringify(items),
+    Observaciones: [dom.direccion && `Entregar en: ${dom.direccion}`, dom.notas].filter(Boolean).join(" · "),
+    Meta_JSON: JSON.stringify({ ts_creado: Date.now(), nota_id: nota.Id, nota_folio: nota.Folio,
+      cobrada_en: normalizaSucursal(sucCobro), pagado: true, desde_venta: true, ...(dom.horaEntrega ? { hora_entrega: dom.horaEntrega } : {}) }),
+  })
+  return r
+}
+
 app.patch("/api/notas/:id/confirmar", async (req, res) => {
-  const { cliente, vendedor, items, pagos, subtotal, iva, total, observaciones } = req.body
+  const { cliente, vendedor, items, pagos, subtotal, iva, total, observaciones, domicilio } = req.body
   try {
     await nocoPatch(T.ventas, {
+      ...(await campoDomicilio(domicilio, true)),
       Id: parseInt(req.params.id),
       Cliente: cliente ?? "Mostrador", Vendedor: vendedor ?? "",
       Items_JSON: JSON.stringify(items ?? []),
@@ -2813,9 +2853,10 @@ app.patch("/api/notas/:id/cancelar-borrador", async (req, res) => {
 
 // Crear nota con estado en_caja — folio = F-YYYY-{Id}
 app.post("/api/notas", exigeSucursal(), async (req, res) => {
-  const { fecha, cliente, vendedor, sucursal, items, pagos, subtotal, iva, total, observaciones } = req.body
+  const { fecha, cliente, vendedor, sucursal, items, pagos, subtotal, iva, total, observaciones, domicilio } = req.body
   try {
     const nota = await nocoPost(T.ventas, {
+      ...(await campoDomicilio(domicilio)),
       Fecha: fecha, Cliente: cliente ?? "Mostrador",
       Vendedor: vendedor ?? "", Sucursal: sucursal,
       MetodoPago: (pagos?.[0]?.metodo) ?? "Efectivo",
@@ -2985,7 +3026,8 @@ app.patch("/api/caja/:id/cobrar", exigeSucursal(), async (req, res) => {
     // "Sale de": se cobra aquí (el dinero entra a esta caja) pero la mercancía
     // la surte otra sucursal, que la tiene más a la mano. El inventario se
     // descuenta allá y allá le aparece como entrega pendiente.
-    const sucSurte = normalizaSucursal(surte) || normalizaSucursal(suc) || "centro"
+    const dom = limpiaDomicilio(jsonDe(nota.Domicilio, null))
+    const sucSurte = normalizaSucursal(surte) || dom?.surte || normalizaSucursal(suc) || "centro"
     const otraSurte = sucSurte !== (normalizaSucursal(suc) || "centro")
     const campo = columnaSucursal(sucSurte)
 
@@ -3020,9 +3062,11 @@ app.patch("/api/caja/:id/cobrar", exigeSucursal(), async (req, res) => {
       await descontarNiveles(item, campo)
     }
     for (const u of usoVales) await marcarValeUsado(u, nota.Folio)
+    // Con entrega a domicilio el seguimiento es el pedido del cliente (abajo):
+    // no se duplica como "entrega pendiente" en la otra sucursal.
     if (otraSurte && await asegurarColumna(T.ventas, "SurteDesde", "SingleLineText") && await asegurarColumna(T.ventas, "Entrega", "LongText")) {
       await nocoPatch(T.ventas, { Id: nota.Id, SurteDesde: sucSurte,
-        Entrega: JSON.stringify({ estado: "pendiente", cobradaEn: normalizaSucursal(suc), desde: new Date().toISOString() }) })
+        ...(dom ? {} : { Entrega: JSON.stringify({ estado: "pendiente", cobradaEn: normalizaSucursal(suc), desde: new Date().toISOString() }) }) })
     }
 
     // Cobrar con faltante no se pierde: queda escrito en la nota quién lo
@@ -3041,7 +3085,14 @@ app.patch("/api/caja/:id/cobrar", exigeSucursal(), async (req, res) => {
       FechaPago: new Date().toISOString(),
       ...(marca ? { Observaciones: [nota.Observaciones, marca].filter(Boolean).join(" ") } : {}),
     })
-    res.json({ ok: true, faltantes: faltan })
+    // Se le lleva: queda en Pedidos Clientes. Si falla, el cobro ya está hecho
+    // y se avisa para capturarlo a mano.
+    let pedido = null
+    if (dom) {
+      try { pedido = Boolean(await pedidoDesdeNota(nota, dom, suc, sucSurte)) }
+      catch (e) { console.warn("No se creó el pedido del cliente:", e.message); pedido = false }
+    }
+    res.json({ ok: true, faltantes: faltan, ...(dom ? { pedido } : {}) })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 

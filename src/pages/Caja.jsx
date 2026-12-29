@@ -71,7 +71,10 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
   })
   const [folioTerminal, setFolioTerminal] = useState("")
   const sucNota = String(nota.Sucursal ?? "centro").toLowerCase()
-  const [surte, setSurte] = useState(sucNota)
+  // Se le lleva (lo marcó el vendedor): de ahí sale la mercancía y al cobrar
+  // queda en Pedidos Clientes. De mostrador no hay "sale de".
+  const domNota = (() => { try { const d = typeof nota.Domicilio === "string" ? JSON.parse(nota.Domicilio) : nota.Domicilio; return d && typeof d === "object" ? d : null } catch { return null } })()
+  const [surte, setSurte] = useState(domNota?.surte || sucNota)
   const [saving, setSaving]   = useState(false)
   const [cobradaLocal, setCobradaLocal] = useState(null)
   const [notaImpresa, setNotaImpresa] = useState(false)
@@ -157,7 +160,7 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
     }
     setSaving(true)
     try {
-      await cobrarNota(nota.Id, {
+      const rc = await cobrarNota(nota.Id, {
         pagos: pagos.map(p => ({ metodo: p.metodo, monto: parseFloat(p.monto) || 0, ...(p.metodo === "Vale" ? { vale: String(p.vale ?? "").trim() } : {}) })),
         sucursal: nota.Sucursal,
         surte: surte !== sucNota ? surte : undefined,
@@ -166,6 +169,9 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
         forzadoPor: forzar ? (user?.name ?? "sin identificar") : undefined,
       })
       setFaltantes(null)
+      if (domNota) addToast(rc?.pedido === false
+        ? { kind: "warn", msg: "Se cobró, pero no se creó el pedido del cliente: captúralo en Pedidos Clientes" }
+        : { kind: "ok", msg: `Pedido de ${nota.Cliente} registrado en Pedidos Clientes` })
       setCobradaLocal({ pagos, cambio, totals, hora: horaLocal() })
       setStep(3)
     } catch (err) {
@@ -375,7 +381,15 @@ function CobrarWizard({ nota, getItems, getDescuentos, calcTotals, onExito, onCa
                         )}
                       </div>
                     ))}
-                    <SaleDe sucursal={sucNota} valor={surte} onChange={setSurte} />
+                    {domNota && (
+                      <div className="ce-resumen">
+                        <div className="ce-resumen-tit"><Icon name="truck" size={13} /> Se le lleva a {nota.Cliente}</div>
+                        <div className="ce-resumen-txt">
+                          {[domNota.fechaEntrega && String(domNota.fechaEntrega).split("-").reverse().join("/"), domNota.horaEntrega, domNota.direccion, domNota.notas].filter(Boolean).join(" · ") || "Sin datos de entrega"}
+                        </div>
+                        <SaleDe sucursal={sucNota} valor={surte} onChange={setSurte} domicilio />
+                      </div>
+                    )}
                     <button className="btn btn-default btn-sm" onClick={addPago}>
                       <Icon name="plus" size={12} /> Agregar forma de pago <span className="kbd">+</span>
                     </button>

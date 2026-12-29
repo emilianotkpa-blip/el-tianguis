@@ -451,7 +451,10 @@ export default function PedidosClientesPage({ addToast }) {
                 <tbody>
                   {filtered.map((p) => (
                     <tr key={p.Id}>
-                      <td className="tnum" data-label="Folio">{p.Folio}</td>
+                      <td className="tnum" data-label="Folio">
+                        {p.Folio}
+                        {parseMeta(p.Meta_JSON).pagado && <span className="pc-pagado" title="Viene de una venta cobrada en caja">Pagado</span>}
+                      </td>
                       <td className="muted" data-label="Fecha">{fmtDateTime(parseMeta(p.Meta_JSON).ts_creado) ?? p.Fecha}</td>
                       <td data-label="Cliente" className="td-titulo"><strong>{p.Cliente}</strong></td>
                       <td data-label="Sucursal"><span className="badge badge-neutral">{p.Sucursal}</span></td>

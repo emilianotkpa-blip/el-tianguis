@@ -5,7 +5,7 @@ import { SUCURSALES } from "../data"
 // tiene más a la mano (se paga en Bodega y se lleva desde Centro, por ejemplo).
 // El dinero entra a esta caja; el inventario se descuenta en la que surte y
 // ahí aparece como entrega pendiente.
-export default function SaleDe({ sucursal, valor, onChange }) {
+export default function SaleDe({ sucursal, valor, onChange, domicilio }) {
   const otra = valor && valor !== sucursal
   return (
     <div className={"sale-de" + (otra ? " otra" : "")}>
@@ -20,7 +20,8 @@ export default function SaleDe({ sucursal, valor, onChange }) {
       </div>
       {otra && (
         <div className="sale-de-aviso">
-          El dinero entra a esta caja. El inventario se descuenta en {SUCURSALES.find(s => s.id === valor)?.short}, y allá le aparece para entregar.
+          El dinero entra a esta caja. El inventario se descuenta en {SUCURSALES.find(s => s.id === valor)?.short}
+          {domicilio ? ", y el pedido le aparece allá en Pedidos Clientes." : ", y allá le aparece para entregar."}
         </div>
       )}
     </div>

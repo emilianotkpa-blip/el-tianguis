@@ -6,14 +6,14 @@ import PresPicker from "../components/PresPicker"
 import BasculaPanel, { sePesa } from "../components/BasculaPanel"
 import ProductoLibre from "../components/ProductoLibre"
 import NotaImpresa from "../components/NotaImpresa"
-import { getCatalogo, postNota, cobrarNota, getPromos, actualizarPrecio, precioGrupo, getPerfil } from "../api"
+import { getCatalogo, postNota, cobrarNota, getPromos, actualizarPrecio, precioGrupo, getPerfil, getClientes } from "../api"
 import PrecioEditable from "../components/PrecioEditable"
 import { puedeEditarPrecios } from "../../shared/roles"
 import { fmtMoney, todayISO, precioMenudeo, horaLocal } from "../utils"
 import { evaluarPromos } from "../promos"
 import { coincide } from "../buscar"
 import { imprimirNota as imprimirNotaRollo } from "../impresion"
-import SaleDe from "../components/SaleDe"
+import ClienteEntrega from "../components/ClienteEntrega"
 
 // Más cambio que esto no se da en mostrador: es un error de captura
 const CAMBIO_MAXIMO = 5000
@@ -54,9 +54,15 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   }, [user?.email])
 
   const suc = (sucursal || "centro").toLowerCase()
-  // De qué sucursal sale la mercancía (el dinero entra aquí de todos modos)
-  const [surte, setSurte] = useState(suc)
-  useEffect(() => { setSurte(suc) }, [suc])
+  // Mostrador o un cliente. Si "se le lleva", la entrega dice de qué sucursal
+  // sale la mercancía (el dinero entra aquí de todos modos) y al cobrar queda
+  // en Pedidos Clientes.
+  const [clientes, setClientes]   = useState([])
+  const [cliente, setCliente]     = useState("Mostrador")
+  const [domicilio, setDomicilio] = useState(null)
+  useEffect(() => { getClientes().then(setClientes).catch(() => {}) }, [])
+  useEffect(() => { setDomicilio(d => d ? { ...d, surte: suc } : d) }, [suc])
+  const surte = domicilio?.surte || suc
 
   useEffect(() => {
     getCatalogo()
@@ -322,12 +328,13 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
 
       // Mismo camino que el flujo largo: se crea la nota y se cobra
       const nota = await postNota({
-        fecha: todayISO(), cliente: "Mostrador",
+        fecha: todayISO(), cliente: cliente || "Mostrador",
         vendedor: user?.name ?? "Caja", sucursal: suc,
         items: [...items, ...descuentosPayload], pagos: pagosPayload, subtotal, iva, total,
         observaciones: "Venta rápida",
+        domicilio: domicilio ?? undefined,
       })
-      await cobrarNota(nota.id, {
+      const rc = await cobrarNota(nota.id, {
         pagos: pagosPayload,
         sucursal: suc,
         folioTerminal: folioTerminal.trim() || undefined,
@@ -335,7 +342,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
       })
 
       setCobrada({
-        folio: nota.folio,
+        folio: nota.folio, cliente: cliente || "Mostrador",
         fecha: todayISO(), hora: horaLocal(),
         pagos: pagosPayload,
         totals: { subtotal, iva, total, subtotalFact, subtotalNoFact, descuentos: promo.descuentos },
@@ -343,6 +350,9 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
         items,
       })
       addToast({ kind: "ok", msg: `Cobrado ${fmtMoney(total)} · ${nota.folio}` })
+      if (domicilio) addToast(rc?.pedido === false
+        ? { kind: "warn", msg: "Se cobró, pero no se creó el pedido del cliente: captúralo en Pedidos Clientes" }
+        : { kind: "ok", msg: `Pedido de ${cliente} registrado en Pedidos Clientes` })
       onCobrada?.()
     } catch (err) {
       addToast({ kind: "err", msg: err.message })
@@ -352,7 +362,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   }
 
   const nuevaVenta = () => {
-    setCobrada(null); setCart([]); setSearch("")
+    setCobrada(null); setCart([]); setSearch(""); setCliente("Mostrador"); setDomicilio(null)
     setPagos([{ metodo: "Efectivo", monto: "" }]); setFolioTerminal("")
   }
 
@@ -399,7 +409,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   })
 
   const notaProps = cobrada ? {
-    folio: cobrada.folio, fecha: cobrada.fecha ?? todayISO(), hora: cobrada.hora, cliente: "Mostrador",
+    folio: cobrada.folio, fecha: cobrada.fecha ?? todayISO(), hora: cobrada.hora, cliente: cobrada.cliente ?? "Mostrador",
     vendedor: user?.name ?? "Caja", sucursal: suc,
     items: cobrada.items, pagos: cobrada.pagos, totals: cobrada.totals, cambio: cobrada.cambio,
   } : null
@@ -455,7 +465,8 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                 onCerrar={cerrarBascula}
               />
             )}
-            <div className="search-input vr-search">
+            <div className="vr-search">
+              <div className="vr-search-campo">
               <Icon name="search" size={15} className="icon" />
               <input
                 ref={searchRef}
@@ -466,6 +477,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                 onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); onEnterBusqueda() } }}
               />
               <span className="vr-search-scan"><Icon name="barcode" size={15} /></span>
+              </div>
               <button type="button" className="btn btn-default btn-sm vr-libre-btn" onClick={() => setLibreAbierto(search.trim())} title="Cobrar algo que no está en el catálogo">
                 <Icon name="plus" size={12} /> Sin código
               </button>
@@ -599,7 +611,8 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                 {pagos.some(p => p.metodo === "Vale") && (
                   <div className="muted" style={{ fontSize: "var(--fs-xs)" }}>El vale se usa completo y no da cambio: la compra tiene que ser del mismo precio o mayor.</div>
                 )}
-                <SaleDe sucursal={suc} valor={surte} onChange={setSurte} />
+                <ClienteEntrega clientes={clientes} cliente={cliente} onCliente={setCliente}
+                  domicilio={domicilio} onDomicilio={setDomicilio} sucursal={suc} compacto />
 
                 <div className="vr-pagos-pie">
                   <button className="btn btn-default btn-sm" onClick={addPago} disabled={!cart.length}>
