@@ -3861,10 +3861,41 @@ app.post("/api/print/folio", async (req, res) => {
 })
 
 // Cancelar nota
+// Cancelar una nota. Las que siguen en la cola (sin cobrar) no han tocado el
+// inventario: solo cambian de estado. Una ya cobrada sí lo descontó: se le
+// regresa a la sucursal que surtió lo que no se haya devuelto antes, y su
+// pedido de cliente (si se le llevaba) se cancela. Cancelar dos veces no
+// regresa dos veces. Una cobrada solo la cancela gerencia o dirección.
 app.patch("/api/caja/:id/cancelar", async (req, res) => {
+  const id = parseInt(req.params.id, 10)
   try {
-    await nocoPatch(T.ventas, { Id: parseInt(req.params.id), EstadoNota: "cancelada", Estado: "cancelada" })
-    res.json({ ok: true })
+    const [n] = await nocoGet(T.ventas, `&where=(Id,eq,${id})&limit=1`)
+    if (!n) return res.status(404).json({ error: "Nota no encontrada" })
+    if (n.EstadoNota === "cancelada") return res.json({ ok: true, yaEstaba: true, regresado: 0 })
+    const pagada = n.EstadoNota === "pagada"
+    if (pagada && req.usuario && nivelDe(req.usuario.rol) < NIVEL_ROL.gerente) {
+      return res.status(403).json({ error: "Una nota cobrada solo la cancela gerencia o dirección" })
+    }
+    // Primero se marca cancelada: si algo falla después, no queda una nota
+    // cobrada con el inventario ya regresado (y no se puede regresar dos veces)
+    const quien = quienEsCaja(req)
+    const motivo = String(req.body?.motivo ?? "").replace(/\s+/g, " ").trim().slice(0, 200)
+    await nocoPatch(T.ventas, { Id: id, EstadoNota: "cancelada", Estado: "cancelada",
+      ...(pagada ? { Observaciones: [n.Observaciones, `[Cancelada ${fechaNegocio()} ${horaNegocio()} por ${quien.nombre}${motivo ? ": " + motivo : ""}; inventario regresado]`].filter(Boolean).join(" ") } : {}) })
+    let regresado = 0
+    if (pagada) {
+      const campo = columnaSucursal(n.SurteDesde || n.Sucursal)
+      const devuelto = devueltoPorLinea(n)
+      for (const { it, idx } of lineasProducto(jsonDe(n.Items_JSON, []))) {
+        const queda = (Number(it.qty) || 0) - (devuelto[idx] ?? 0)
+        if (queda > 0) { await regresarStock(it, queda, campo, `Cancelación ${n.Folio}`); regresado++ }
+      }
+      if (T.pedidosClientes && n.Folio) {
+        const [pc] = await nocoGet(T.pedidosClientes, `&where=(Folio,eq,${n.Folio})&limit=1`).catch(() => [])
+        if (pc && pc.Estado !== "cancelado") await nocoPatch(T.pedidosClientes, { Id: pc.Id, Estado: "cancelado" }).catch(() => {})
+      }
+    }
+    res.json({ ok: true, regresado })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
