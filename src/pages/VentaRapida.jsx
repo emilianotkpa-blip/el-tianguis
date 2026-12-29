@@ -3,6 +3,7 @@ import { createPortal } from "react-dom"
 import Icon from "../components/Icon"
 import { useRejillaTeclado } from "../teclado"
 import PresPicker from "../components/PresPicker"
+import BasculaPanel, { sePesa } from "../components/BasculaPanel"
 import ProductoLibre from "../components/ProductoLibre"
 import NotaImpresa from "../components/NotaImpresa"
 import { getCatalogo, postNota, cobrarNota, getPromos, actualizarPrecio, precioGrupo, getPerfil } from "../api"
@@ -30,6 +31,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   const [cart, setCart]           = useState([])
   const [search, setSearch]       = useState("")
   const [presProducto, setPres]   = useState(null)
+  const [pesando, setPesando]     = useState(null)   // producto en la báscula
   const [libreAbierto, setLibreAbierto] = useState(null)   // null | nombre inicial
   const [pagos, setPagos]         = useState([{ metodo: "Efectivo", monto: "" }])
   const [folioTerminal, setFolioTerminal] = useState("")
@@ -212,6 +214,11 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     }
   }
 
+  const cerrarBascula = useCallback(() => {
+    setPesando(null)
+    setTimeout(() => searchRef.current?.focus(), 0)
+  }, [])
+
   // ── Del carrito al cobro sin mouse ───────────────────────
   const irAPago = (i = 0) => {
     const el = pagoRefs.current[i]
@@ -222,7 +229,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   const elegirProducto = (p) => {
     if ((p.stock?.[suc] ?? 0) <= 0) return addToast({ kind: "warn", msg: `Sin stock: ${p.name}` })
     const activas = (p.presentaciones || []).filter(x => x.activo !== false)
-    if (activas.length > 1 || precioKiloDe(p) > 0) setPres(p)
+    if (activas.length > 1 || precioKiloDe(p) > 0 || sePesa(p)) setPres(p)
     else { agregar(p, activas[0] ?? null); setSearch(""); searchRef.current?.focus() }
   }
 
@@ -270,7 +277,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     if (d < 0 || cuantos >= coincidentes.length) return false
     setCuantos(n => n + TANDA); return false
   }, [cuantos, coincidentes.length])
-  useRejillaTeclado({ ref: gridRef, selector: ".vr-tile", searchRef, activo: !presProducto && !cobrada && libreAbierto == null, onPasarPagina: masProductos })
+  useRejillaTeclado({ ref: gridRef, selector: ".vr-tile", searchRef, activo: !presProducto && !pesando && !cobrada && libreAbierto == null, onPasarPagina: masProductos })
 
   // ── Cobro ────────────────────────────────────────────
   const cobrar = async () => {
@@ -359,7 +366,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
       if (e.key === "Escape" && !cobrada) {
         // Desde el cobro, Esc regresa al buscador; sin nada en la nota, cierra.
         if (pagoRefs.current.includes(e.target) || e.target === folioRef.current) { e.preventDefault(); setFilaPago(-1); searchRef.current?.focus(); return }
-        if (presProducto || libreAbierto != null || document.querySelector(".pq-fondo, .precio-editable input")) return
+        if (presProducto || pesando || libreAbierto != null || document.querySelector(".pq-fondo, .precio-editable input")) return
         if (!cart.length) return onClose()
         searchRef.current?.focus(); return
       }
@@ -367,7 +374,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
       const tag = e.target?.tagName
       if (tag === "TEXTAREA" || tag === "BUTTON") return
       if (e.target?.closest?.(".select-wrap") || document.querySelector(".select-menu")) return
-      if (presProducto || libreAbierto != null) return
+      if (presProducto || pesando || libreAbierto != null) return
       // Solo mandan el buscador, los montos y el folio: el Enter del precio o
       // de la cantidad es de su propio campo.
       if (tag === "INPUT" && ![searchRef.current, folioRef.current, ...pagoRefs.current].includes(e.target)) return
@@ -441,10 +448,18 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
         <div className="vr-body">
           {/* Productos */}
           <div className="vr-productos">
+            {pesando && (
+              <BasculaPanel
+                producto={pesando} suc={surte}
+                onAgregar={(item) => { setCart(c => [...c, item]); setPesando(null); setSearch(""); setTimeout(() => searchRef.current?.focus(), 0) }}
+                onCerrar={cerrarBascula}
+              />
+            )}
             <div className="search-input vr-search">
               <Icon name="search" size={15} className="icon" />
               <input
                 ref={searchRef}
+                data-buscador-principal
                 placeholder="Escanea o busca por nombre o código…"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
@@ -646,6 +661,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
             precioKilo: precioKiloDe(presProducto),
             onAgregar: (g, m) => { agregarMonto(presProducto, g, m); setPres(null); setSearch(""); searchRef.current?.focus() },
           } : null}
+          onPesar={() => { setPesando(presProducto); setPres(null) }}
           onClose={() => { setPres(null); searchRef.current?.focus() }}
         />
       )}

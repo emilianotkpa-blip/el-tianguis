@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { useRejillaTeclado } from "../teclado"
 import Icon from "./Icon"
 import { fmtMoney } from "../utils"
+import { sePesa, precioGramo } from "./BasculaPanel"
 
 // "1 kg", "104 g" o "50 pzs", según cómo se lleva el inventario del producto
 const cantidadDe = (producto, p) => {
@@ -16,7 +17,9 @@ const cantidadDe = (producto, p) => {
 // pieza en lo que no la tiene; ya creada, su precio se cambia en Productos.
 // porMonto (solo Venta rápida): { precioKilo, onAgregar(gramos, monto) }. Se escribe
 // cuánto dinero se vendió y sale el kilaje con el precio del kilo.
-export default function PresPicker({ producto, suc, onSelect, onClose, cart, onAgregarPieza, porMonto }) {
+// onPesar: abre la báscula con este producto (lo que se vende por peso).
+export default function PresPicker({ producto, suc, onSelect, onClose, cart, onAgregarPieza, porMonto, onPesar }) {
+  const conBascula = Boolean(onPesar) && sePesa(producto)
   const [monto, setMonto] = useState("")
   const montoRef = useRef(null)
   const montoN = Math.round(parseFloat(String(monto).replace(",", ".")) * 100) / 100
@@ -47,10 +50,15 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
   useRejillaTeclado({ ref: hojaRef, selector: ".pres-op", activo: !piezaAbierta, alPrincipio: !porMonto })
   useEffect(() => { if (porMonto) setTimeout(() => montoRef.current?.focus(), 40) }, [!!porMonto])
   useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); onClose() } }
+    const onKey = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); onClose(); return }
+      // B: directo a la báscula (también desde el monto, que solo lleva números)
+      const enTexto = e.target?.tagName === "INPUT" && e.target.type !== "number"
+      if (conBascula && (e.key === "b" || e.key === "B") && !enTexto) { e.preventDefault(); onPesar() }
+    }
     document.addEventListener("keydown", onKey)
     return () => document.removeEventListener("keydown", onKey)
-  }, [onClose])
+  }, [onClose, conBascula, onPesar])
   const niveles = producto.stockNiveles?.[suc] ?? {}
   const baseStock = producto.stock?.[suc] ?? 0
   const paqDisp   = niveles.paq   ?? 0
@@ -98,6 +106,16 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
         )}
 
         <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+          {conBascula && (
+            <button type="button" className="pres-op pres-bascula hover-row" onClick={onPesar}>
+              <span className="pres-bascula-icono"><Icon name="scale" size={18} /></span>
+              <span className="pres-bascula-txt">
+                <strong>Pesar en báscula</strong>
+                <small>Por peso o por precio · {fmtMoney(precioGramo(producto) * 1000)}/kg al detalle</small>
+              </span>
+              <kbd className="kbd">B</kbd>
+            </button>
+          )}
           {pres.map((p) => {
             const enCarrito = cartQty(p.id)
 

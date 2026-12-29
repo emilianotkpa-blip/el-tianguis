@@ -82,10 +82,13 @@ function grupoFlechas(e, el) {
   return true
 }
 
-// En pantallas con buscador principal (Ventas, Báscula), si el cursor no está
-// en ningún campo, lo que se escribe va directo al buscador.
+// En pantallas con buscador principal (Ventas, Venta rápida), si el cursor no
+// está en ningún campo, lo que se escribe va directo al buscador. Los lectores
+// que mandan cada carácter como Alt + números arman la letra al soltar Alt:
+// con Alt sola basta con que el buscador ya tenga el cursor.
 function escribirEnBuscador(e, el) {
-  if (e.key.length !== 1 || e.ctrlKey) return false
+  const conAlt = e.key === "Alt"
+  if (!conAlt && (e.key.length !== 1 || e.ctrlKey)) return false
   if (el.closest("input, textarea, select, [contenteditable=true]")) return false
   if (document.querySelector(FORMULARIOS.replace(", [data-teclas]", ""))) return false
   if (/^[nN]$/.test(e.key) && document.querySelector("[data-atajo=\"nuevo\"]")) return false
@@ -96,9 +99,10 @@ function escribirEnBuscador(e, el) {
 }
 
 function alTeclear(e) {
-  if (e.defaultPrevented || e.altKey || e.metaKey || e.isComposing) return
+  if (e.defaultPrevented || e.metaKey || e.isComposing) return
   const el = e.target
   if (!(el instanceof HTMLElement)) return
+  if (e.altKey) { if (e.key === "Alt") escribirEnBuscador(e, el); return }
   if (atajoNuevo(e, el)) return
   if (grupoFlechas(e, el)) return
   if (escribirEnBuscador(e, el)) return

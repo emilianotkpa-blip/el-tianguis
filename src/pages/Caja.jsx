@@ -612,28 +612,52 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
   // Ahora el escaneo SIEMPRE termina en el campo de búsqueda, que es el
   // camino que ya funcionaba: se mete la primera tecla y se le pasa el foco,
   // y el resto lo escribe el navegador.
+  //
+  // El cursor no se queda en un botón: al llegar con un clic en "Caja" del
+  // menú, o tras dar clic en "Actualizar", el foco quedaba en ese botón. Los
+  // lectores que mandan cada carácter como Alt + números no escriben en un
+  // botón, y su Enter final lo "presionaba" (parecía que se elegía Caja otra
+  // vez). Por eso el campo de folio recupera el cursor siempre que no esté en
+  // otro campo, en una fila de la cola o en una ventana.
+  const hayVentana = () => Boolean(document.querySelector(".modal, [role=dialog], .pres-backdrop, .vr-overlay, .cp-overlay"))
   const alCampoDeFolio = useCallback(() => {
-    const activo = document.activeElement
-    if (activo && activo !== document.body && activo !== document.documentElement) return
+    const a = document.activeElement
+    if (hayVentana()) return
+    if (a && a !== document.body && a !== document.documentElement) {
+      if (a.closest("input, textarea, select, [contenteditable=true], .cola-fila, .select-wrap")) return
+      if (!a.closest("button, a, [role=button], .sidebar")) return
+    }
     folioRef.current?.focus()
   }, [])
 
   useEffect(() => {
-    if (vista !== "cola" || wizardNota || previewNota || editando) return
-    alCampoDeFolio()
-    const alSalir = () => setTimeout(alCampoDeFolio, 0)
+    if (vista !== "cola" || wizardNota || previewNota || editando || ventaRapida) return
+    let vivo = true          // un clic que abre otra cosa ya no regresa el cursor
+    const ir = () => { if (vivo) alCampoDeFolio() }
+    ir()
+    const t = setTimeout(ir, 150)      // por si el menú retuvo el foco
+    const alSalir = () => setTimeout(() => {
+      const a = document.activeElement
+      if (!a || a === document.body || a === document.documentElement) ir()
+    }, 0)
+    // Después de un clic (en un botón de la pantalla o del menú) el cursor regresa
+    const alClic = () => setTimeout(ir, 0)
     document.addEventListener("focusout", alSalir)
-    return () => document.removeEventListener("focusout", alSalir)
-  }, [vista, wizardNota, previewNota, editando, alCampoDeFolio])
+    document.addEventListener("click", alClic)
+    return () => { vivo = false; clearTimeout(t); document.removeEventListener("focusout", alSalir); document.removeEventListener("click", alClic) }
+  }, [vista, wizardNota, previewNota, editando, ventaRapida, alCampoDeFolio])
 
   useEffect(() => {
     // Con el asistente de cobro o una nota abierta, lo que se teclea es de
     // esa pantalla: desviarlo al buscador dejaría al cajero escribiendo en
     // un campo que no ve.
-    if (vista !== "cola" || wizardNota || previewNota || editando) return
+    if (vista !== "cola" || wizardNota || previewNota || editando || ventaRapida) return
     const onKey = (e) => {
       const tag = document.activeElement?.tagName
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return
+      // Lector en modo Alt + números: el carácter se arma al soltar Alt, así
+      // que basta con que el campo ya tenga el cursor
+      if (e.key === "Alt") { if (!hayVentana()) folioRef.current?.focus(); return }
       if (e.ctrlKey || e.metaKey || e.altKey || e.key.length !== 1) return
       const campo = folioRef.current
       if (!campo) return
@@ -646,7 +670,7 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [vista, wizardNota, previewNota, editando])
+  }, [vista, wizardNota, previewNota, editando, ventaRapida])
 
   // Nota encontrada: Enter = "Sí, cobrar esta nota", Esc = cancelar. El
   // Enter del lector que la buscó ya pasó (e.repeat / se suelta antes).

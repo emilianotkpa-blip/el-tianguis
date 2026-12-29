@@ -11,6 +11,7 @@ import { SUCURSALES, TIPOS_CONFIG } from "../data"
 import { getCatalogo, postNota, crearBorrador, confirmarNota, cancelarBorrador, getClientes, postAbrirCaja, printFolio, getPromos, guardarItemsBorrador, getStockComprometido, actualizarPrecio, getPerfil, precioGrupo, agregarPieza } from "../api"
 import PrecioEditable, { NubeActualizado } from "../components/PrecioEditable"
 import ProductoLibre from "../components/ProductoLibre"
+import BasculaPanel, { sePesa } from "../components/BasculaPanel"
 import { puedeEditarPrecios } from "../../shared/roles"
 import { fmtMoney, fmtBase, todayISO, tipoLabel, precioMenudeo } from "../utils"
 import { evaluarPromos, sugerenciasPromos, describirRegla, simularRegla, soloProductos } from "../promos"
@@ -38,7 +39,7 @@ function FolioBarcode({ value }) {
 }
 
 
-export default function VentasPage({ addToast, user, sucursalActiva, preloadedCatalogo, preloadedClientes, sharedCart, clearSharedCart, onIrACaja }) {
+export default function VentasPage({ addToast, user, sucursalActiva, preloadedCatalogo, preloadedClientes, onIrACaja }) {
   const [step, setStep]           = useState(0)
   // El IVA ya no se suma solo: se decide en cada venta y arranca apagado
   // El IVA ya no se cobra desde Ventas (se quitó "Para facturar"). Se deja
@@ -79,6 +80,8 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
 
   // Selector de presentación
   const [presModal, setPresModal] = useState(null)
+  // Producto en la báscula (se abre sobre el catálogo, la nota sigue a la vista)
+  const [pesando, setPesando] = useState(null)
 
   // Abrir caja
   const [cajaModal, setCajaModal] = useState(null) // { producto, pres, cajaLevel }
@@ -157,30 +160,6 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     }
   }, [cart, folio, borradorId, cliente, suc])
 
-  // Consumir items enviados desde Báscula
-  useEffect(() => {
-    if (!sharedCart?.length) return
-    const hasDraft = Boolean(sessionStorage.getItem(`elt_draft_${user?.email ?? "guest"}`))
-    setCart(c => {
-      const next = [...c]
-      for (const item of sharedCart) {
-        // Cada pesada trae su propia clave: si ya está, es la misma pesada
-        // (el efecto puede correr dos veces) y no se vuelve a sumar
-        if (!next.some(it => it.key === item.key)) next.push(item)
-      }
-      return next
-    })
-    clearSharedCart?.()
-    // Si no hay borrador existente, crear uno para que aparezca el folio
-    if (!hasDraft && !creatingRef.current) {
-      creatingRef.current = true
-      crearBorrador({ sucursal: suc, vendedor: user?.name ?? "" })
-        .then(r => { setBorradorId(r.id); setFolio(r.folio) })
-        .catch(() => addToast({ kind: "warn", msg: "Sin conexión — folio se generará al enviar" }))
-        .finally(() => { creatingRef.current = false })
-    }
-  }, []) // solo en el montaje — sharedCart es el snapshot de cuando Báscula navegó
-
   // Cuando el buscador pierde el foco y no fue hacia un input/modal,
   // lo devolvemos al buscador para que el escáner siempre aterrice ahí
   useEffect(() => {
@@ -256,7 +235,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   }, [paginaActual, totalPaginas])
   useRejillaTeclado({
     ref: gridRef, selector: ".product-tile", searchRef, onPasarPagina: pasarPagina,
-    activo: step === 0 && !presModal && !cajaModal && !preciosModal && libreAbierto == null && !verPaquetes,
+    activo: step === 0 && !presModal && !pesando && !cajaModal && !preciosModal && libreAbierto == null && !verPaquetes,
   })
 
   const handleSearchEnter = () => {
@@ -329,8 +308,26 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     pulseCart()
     setNotaAbierta(true)
     listoParaOtro()
+    asegurarBorrador()
+  }
 
-    // Crear borrador al agregar el primer producto
+  // Lo pesado en la báscula: cada pesada es su propio renglón
+  const agregarPesada = (item) => {
+    setCart(c => [...c, item])
+    setPesando(null)
+    pulseCart()
+    setNotaAbierta(true)
+    setSearch("")
+    setTimeout(() => searchRef.current?.focus(), 0)
+    asegurarBorrador()
+  }
+  const cerrarBascula = useCallback(() => {
+    setPesando(null)
+    setTimeout(() => searchRef.current?.focus(), 0)
+  }, [])
+
+  // Crear borrador al agregar el primer producto
+  const asegurarBorrador = () => {
     if (!borradorId && !creatingRef.current) {
       creatingRef.current = true
       crearBorrador({ sucursal: suc, vendedor: user?.name ?? "" })
@@ -401,7 +398,8 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     }
     // Agotado se abre aunque tenga una sola presentación: es la única forma
     // de consultar precios y empaques con el cliente preguntando
-    if (agotado || pres.length > 1) { setPresModal(p); return }
+    // Lo que se vende por peso siempre pregunta: ahí está la báscula
+    if (agotado || pres.length > 1 || sePesa(p)) { setPresModal(p); return }
     checkAndAdd(p, pres[0])
   }
 
@@ -1012,6 +1010,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
           onSelect={handlePresSelect}
           onClose={() => { setPresModal(null); setTimeout(() => searchRef.current?.focus(), 0) }}
           onAgregarPieza={editaPrecios ? (datos) => crearPieza(presModal, datos) : undefined}
+          onPesar={() => { setPesando(presModal); setPresModal(null) }}
         />
       )}
       {cajaModal && (
@@ -1035,6 +1034,9 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
 
       <div className="sales-shell">
         <div className="sales-products">
+          {pesando && (
+            <BasculaPanel producto={pesando} suc={suc} onAgregar={agregarPesada} onCerrar={cerrarBascula} />
+          )}
           {/* Tres zonas: sucursal · buscador · filtros. El buscador va en la
               columna de en medio para que quede centrado en la pantalla pase
               lo que pase a los lados. */}

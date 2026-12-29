@@ -21,7 +21,6 @@ import EquipoPage from "./pages/Equipo"
 import PerfilPage from "./pages/Perfil"
 import { ComparadorProvider, ComparadorFlotante } from "./components/Comparador"
 import CajaPage from "./pages/Caja"
-import BásculaPage from "./pages/Balanza"
 import { getStats, getAlertas, getCatalogo, getClientes, getPrinters, printFolio, getTurnoCaja, iniciarCorte } from "./api"
 import AperturaCaja from "./components/AperturaCaja"
 import CortePanel from "./components/CortePanel"
@@ -239,7 +238,6 @@ function SucursalPicker({ user, onSelect, conTodas = false }) {
 const NAV = [
   { section: "Operación" },
   { id: "ventas",            label: "Ventas",           icon: "cart" },
-  { id: "balanza",           label: "Báscula",          icon: "scale" },
   { id: "caja",              label: "Caja",             icon: "receipt",  rolMin: "cajero" },
   { id: "productos",         label: "Productos",        icon: "box" },
   { id: "facturas",          label: "Facturas",         icon: "receipt",  rolMin: "gerente" },
@@ -268,7 +266,6 @@ const PAGE_INFO = {
   // `sub` es una miga extra: el nombre largo de la pantalla vive aquí arriba
   // y así no gasta una línea de alto dentro del contenido.
   ventas:            { title: "Ventas",           parent: "Operación", sub: "Punto de venta" },
-  balanza:           { title: "Báscula",          parent: "Operación" },
   productos:         { title: "Productos",        parent: "Operación" },
   facturas:          { title: "Facturas",         parent: "Operación" },
   reglas:            { title: "Reglas de precio", parent: "Operación" },
@@ -286,8 +283,8 @@ const PAGE_INFO = {
 }
 
 function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setTheme, onCambiarSucursal, onCambiarSucursalDirecto, preloadedData, onRelevo }) {
-  const [page, setPage]         = useState(() => sessionStorage.getItem("elt_page") || "ventas")
-  const [sharedCart, setSharedCart] = useState([])
+  // La Báscula ya no es pantalla: vive dentro de Ventas y Venta rápida
+  const [page, setPage]         = useState(() => { const p = sessionStorage.getItem("elt_page"); return !p || p === "balanza" ? "ventas" : p })
   const [verComoAbierto, setVerComoAbierto] = useState(false)
 
   const navTo = (p) => { setPage(p); sessionStorage.setItem("elt_page", p); setMenuAbierto(false) }
@@ -339,13 +336,6 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
     setAperturaVisible(false)
   }
 
-  const addToSharedCart = useCallback((item) => {
-    setSharedCart(c => {
-      const ex = c.find(it => it.key === item.key)
-      if (ex) return c.map(it => it.key === item.key ? { ...it, qty: it.qty + item.qty } : it)
-      return [...c, item]
-    })
-  }, [])
   const [notifOpen, setNotifOpen] = useState(false)
   const [toasts, setToasts]     = useState([])
 
@@ -465,10 +455,9 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
   const renderPage = () => {
     switch (page) {
       // En "todas" no hay dónde registrar la nota: primero se elige sucursal.
-      // Lo que traiga Báscula espera en sharedCart y entra al elegir.
       case "ventas":             return esTodas(user.sucursal)
         ? <ElegirSucursal variante="pantalla" accion="crear notas" onElegir={onCambiarSucursalDirecto} />
-        : <VentasPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} preloadedCatalogo={preloadedData?.catalogo} preloadedClientes={preloadedData?.clientes} sharedCart={sharedCart} clearSharedCart={() => setSharedCart([])} onIrACaja={() => setPage("caja")} />
+        : <VentasPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} preloadedCatalogo={preloadedData?.catalogo} preloadedClientes={preloadedData?.clientes} onIrACaja={() => setPage("caja")} />
       case "productos":          return <ProductosPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} />
       case "facturas":           return puedeVer(user, "gerente")
                                    ? <FacturasPage addToast={addToast} />
@@ -492,7 +481,6 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
       case "inventarios":        return <InventariosPage addToast={addToast} sucursalActiva={sucursalParaOperar(user.sucursal)} user={user} />
       // En "todas" la caja se puede revisar, pero no cobrar: sin sucursal llega null
       case "caja":               return <CajaPage addToast={addToast} sucursalActiva={esTodas(user.sucursal) ? null : user.sucursal} onElegirSucursal={onCambiarSucursalDirecto} user={user} estadoCaja={conCaja ? estadoCaja : null} onAbrirCaja={() => setAperturaVisible(true)} onIniciarCorte={iniciarCorteCaja} onVerCorte={() => minimizarCorte(false)} />
-      case "balanza":            return <BásculaPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} sharedCartCount={sharedCart.length} onAddToVentas={(item) => { addToSharedCart(item); navTo("ventas") }} />
       case "utilidades":         return puedeVer(user, "directivo")
                                    ? <UtilidadesPage />
                                    : <SinPermiso />
