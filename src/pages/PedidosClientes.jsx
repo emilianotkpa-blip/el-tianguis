@@ -24,7 +24,7 @@ const etiquetaPres = (x) => x.factor > 1 && !/\d/.test(x.label) ? `${x.label} ×
 
 // "Hoy · 11:00", "Mañana · 11:00" o "vie 26 dic · 11:00"
 const ISO = (d) => d.toISOString().slice(0, 10)
-function fmtEntrega(fecha, hora) {
+export function fmtEntrega(fecha, hora) {
   if (!fecha) return null
   const f = String(fecha).slice(0, 10)
   const hoy = new Date(); hoy.setMinutes(hoy.getMinutes() - hoy.getTimezoneOffset())
@@ -46,7 +46,7 @@ const fmtDur = (ts1, ts2) => {
   return min < 60 ? `${min} min` : `${Math.floor(min / 60)}h ${min % 60}m`
 }
 
-function badge(e) {
+export function badge(e) {
   if (e === "preparando") return <span className="badge badge-info">● Preparando</span>
   if (e === "listo")      return <span className="badge badge-warn">● Listo p/entrega</span>
   if (e === "en_camino")  return <span className="badge" style={{ background: "rgba(160,35,64,.12)", color: "var(--wine-600)" }}>● En camino</span>

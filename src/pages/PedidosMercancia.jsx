@@ -12,7 +12,7 @@ import { coincide } from "../buscar"
 import { useRejillaTeclado } from "../teclado"
 
 // ── ESTADOS ────────────────────────────────────────────
-const ESTADOS = {
+export const ESTADOS = {
   solicitado:      { label: "Solicitado",  color: "#9aa3b0" },
   preparando:      { label: "Preparando",  color: "#d4a017" },
   en_curso:        { label: "En camino",   color: "#a02340" },
@@ -24,11 +24,11 @@ const ESTADOS = {
 }
 const STEPS = ["solicitado", "preparando", "en_curso", "entregado", "regresando", "finalizado"]
 
-const normEst = (e) =>
+export const normEst = (e) =>
   e === "en tránsito" ? "solicitado" : e === "recibido" ? "finalizado" : (e || "solicitado")
 
-const parseMeta  = (s) => { try { return JSON.parse(s || "{}") } catch { return {} } }
-const parseItems = (s) => { try { return JSON.parse(s || "[]") } catch { return [] } }
+export const parseMeta  = (s) => { try { return JSON.parse(s || "{}") } catch { return {} } }
+export const parseItems = (s) => { try { return JSON.parse(s || "[]") } catch { return [] } }
 
 // ── API helpers ────────────────────────────────────────
 const authHeaders = () => ({
@@ -398,7 +398,8 @@ function ConfirmModal({ titulo, descripcion, usuarios, onConfirm, onCancel, pedi
 }
 
 // ── PEDIDO CARD ───────────────────────────────────────
-function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
+// abiertoInicial: el tablero de Venta rápida la abre ya desplegada en su ventana
+export function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast, abiertoInicial }) {
   const meta   = parseMeta(pedido.Meta_JSON)
   const items  = parseItems(pedido.Items_JSON)
   const estado = pedido.Estado ?? "solicitado"
@@ -416,7 +417,7 @@ function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToast }) {
   const usuariosConfirmar = esBodega && user?.nombre
     ? usuarios.filter(u => u.nombre !== user.nombre)
     : usuarios
-  const [open,    setOpen]    = useState(!["finalizado", "recibido"].includes(estado))
+  const [open,    setOpen]    = useState(abiertoInicial ?? !["finalizado", "recibido"].includes(estado))
   const saveRef = useRef(null)
   const choferes = Array.isArray(meta.choferes) && meta.choferes.length ? meta.choferes : (meta.chofer ? [meta.chofer] : [])
   // Pedido de sucursal: quién(es) lo llevan se dice al iniciar el envío
@@ -721,6 +722,18 @@ function presentacionesDeBodega(p) {
   return lista.sort((a, b) => b.factor - a.factor)
 }
 
+// Los pedidos que van a una sucursal. Se compara por id o por cualquier parte
+// del nombre ("centro" coincide con "Tianguis Centro").
+export function pedidosDeSucursal(pedidos, sucursal) {
+  const sucObj = SUCURSALES.find(s => s.id === sucursal)
+  return pedidos.filter(p => {
+    const d = (p.Destino ?? "").toLowerCase()
+    return d.includes((sucursal ?? "").toLowerCase()) ||
+           (sucObj?.name && d.includes(sucObj.name.toLowerCase())) ||
+           (sucObj?.short && d.includes(sucObj.short.toLowerCase()))
+  })
+}
+
 // ── SUCURSAL VIEW ─────────────────────────────────────
 function SucursalView({ user, sucursal, usuarios, pedidos, onRefresh, addToast }) {
   const [mode,     setMode]     = useState("active")
@@ -739,13 +752,7 @@ function SucursalView({ user, sucursal, usuarios, pedidos, onRefresh, addToast }
   useEffect(() => { if (mode === "new") setTimeout(() => buscarRef.current?.focus(), 60) }, [mode])
 
   const sucObj = SUCURSALES.find(s => s.id === sucursal)
-  // Match by sucursal id OR by any part of the name (e.g. "centro" matches "Tianguis Centro")
-  const myPedidos = pedidos.filter(p => {
-    const d = (p.Destino ?? "").toLowerCase()
-    return d.includes((sucursal ?? "").toLowerCase()) ||
-           (sucObj?.name && d.includes(sucObj.name.toLowerCase())) ||
-           (sucObj?.short && d.includes(sucObj.short.toLowerCase()))
-  })
+  const myPedidos = pedidosDeSucursal(pedidos, sucursal)
   const active  = myPedidos.filter(p => !["finalizado", "recibido"].includes(p.Estado ?? ""))
   const history = myPedidos.filter(p => ["finalizado", "recibido"].includes(p.Estado ?? ""))
 

@@ -14,6 +14,12 @@ import { evaluarPromos } from "../promos"
 import { coincide } from "../buscar"
 import { imprimirNota as imprimirNotaRollo } from "../impresion"
 import ClienteEntrega from "../components/ClienteEntrega"
+import TableroMostrador from "../components/TableroMostrador"
+
+// Vista de Venta rápida, de cada equipo: "normal" (los productos a la vista) o
+// "tablero" (envíos, pedidos y últimas notas; los productos salen al buscar).
+const LLAVE_VISTA = "elt_vr_vista"
+const vistaGuardada = () => localStorage.getItem(LLAVE_VISTA) === "tablero" ? "tablero" : "normal"
 
 // Más cambio que esto no se da en mostrador: es un error de captura
 const CAMBIO_MAXIMO = 5000
@@ -43,6 +49,10 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   const pagoRefs  = useRef([])
   const folioRef  = useRef(null)
   const [filaPago, setFilaPago] = useState(-1)   // renglón de pago con el cursor (-1: ninguno)
+  const [vista, setVistaEstado] = useState(vistaGuardada)
+  const setVista = (v) => { localStorage.setItem(LLAVE_VISTA, v); setVistaEstado(v); setTimeout(() => searchRef.current?.focus(), 0) }
+  const [ventas, setVentas] = useState(0)   // el tablero se recarga tras cada cobro
+  const enTablero = vista === "tablero"
 
   // ¿Puede cambiar precios? Igual que en Ventas: se pregunta al abrir para
   // que el permiso que da dirección se note sin cerrar sesión.
@@ -353,6 +363,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
       if (domicilio) addToast(rc?.pedido === false
         ? { kind: "warn", msg: "Se cobró, pero no se creó el pedido del cliente: captúralo en Pedidos Clientes" }
         : { kind: "ok", msg: `Pedido de ${cliente} registrado en Pedidos Clientes` })
+      setVentas(n => n + 1)
       onCobrada?.()
     } catch (err) {
       addToast({ kind: "err", msg: err.message })
@@ -373,6 +384,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   // Enter cobra cuando hay carrito y el buscador está vacío
   useEffect(() => {
     const onKey = (e) => {
+      if (document.querySelector(".vr-overlay .modal-backdrop, .vr-overlay .pm-overlay")) return
       if (e.key === "Escape" && !cobrada) {
         // Desde el cobro, Esc regresa al buscador; sin nada en la nota, cierra.
         if (pagoRefs.current.includes(e.target) || e.target === folioRef.current) { e.preventDefault(); setFilaPago(-1); searchRef.current?.focus(); return }
@@ -430,9 +442,20 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
           <div style={{ fontWeight: 700, fontSize: "var(--fs-md)" }}>Venta rápida</div>
           <span className="muted" style={{ fontSize: "var(--fs-sm)" }}>Cobro directo · {sucursal}</span>
         </div>
-        <button className="btn btn-ghost" onClick={onClose}>
-          <Icon name="x" size={14} /> Cerrar
-        </button>
+        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+          <div className="unidad-seg vr-vista" role="radiogroup" aria-label="Vista">
+            <button type="button" role="radio" aria-checked={!enTablero} className={"unidad-op" + (!enTablero ? " activa" : "")} onClick={() => setVista("normal")}>
+              <Icon name="cart" size={13} /> Normal
+            </button>
+            <button type="button" role="radio" aria-checked={enTablero} className={"unidad-op" + (enTablero ? " activa" : "")} onClick={() => setVista("tablero")}
+              title="Envíos de mercancía, pedidos de clientes y últimas notas junto al cobro">
+              <Icon name="dashboard" size={13} /> Tablero
+            </button>
+          </div>
+          <button className="btn btn-ghost" onClick={onClose}>
+            <Icon name="x" size={14} /> Cerrar
+          </button>
+        </div>
       </div>
 
       {cobrada ? (
@@ -455,7 +478,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
           </div>
         </div>
       ) : (
-        <div className="vr-body">
+        <div className={"vr-body" + (enTablero ? " vr-body-tablero" : "")}>
           {/* Productos */}
           <div className="vr-productos">
             {pesando && (
@@ -471,7 +494,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
               <input
                 ref={searchRef}
                 data-buscador-principal
-                placeholder="Escanea o busca por nombre o código…"
+                placeholder={enTablero ? "Escanea o escribe para buscar productos…" : "Escanea o busca por nombre o código…"}
                 value={search}
                 onChange={e => setSearch(e.target.value)}
                 onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); onEnterBusqueda() } }}
@@ -483,6 +506,9 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
               </button>
             </div>
 
+            {enTablero && !search.trim() ? (
+              <TableroMostrador suc={suc} user={user} addToast={addToast} refrescar={ventas} />
+            ) : (
             <div className="vr-grid" ref={gridRef}>
               {cargando
                 ? <div className="muted" style={{ padding: 20 }}>Cargando productos…</div>
@@ -512,6 +538,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                 </div>
               )}
             </div>
+            )}
           </div>
 
           {/* Cobro */}
