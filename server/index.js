@@ -1359,6 +1359,7 @@ app.get("/api/catalogo", async (req, res) => {
         stockNiveles,
         preciosActualizados,
         grupo: String(p.Grupo ?? "").trim(),
+        unidadBase: unidadBaseValida(p[COL_UNIDAD_BASE]),
         imagen: urlImagen(p),
       }
     }))
@@ -1424,6 +1425,7 @@ app.patch("/api/catalogo/:id", async (req, res) => {
       update[COL_GRUPO] = nombreGrupo(req.body.grupo)
     }
     await nocoPatch(T.productos, update)
+    await guardarUnidadBase(update.Id, req.body.unidadBase)
     res.json({ ok: true })
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -1656,6 +1658,17 @@ app.post("/api/catalogo/:id/pieza", async (req, res) => {
 // producto: el grupo son los productos que tienen el mismo nombre ahí.
 const COL_GRUPO = "Grupo"
 const asegurarColGrupo = () => asegurarColumna(T.productos, COL_GRUPO, "SingleLineText")
+// En qué se cuenta el stock de un producto cuando no es lo de su tipo: "pieza"
+// o "gramo". Vacío = lo del tipo (el catálogo de tipos vive en el cliente).
+const COL_UNIDAD_BASE = "UnidadBase"
+const unidadBaseValida = (v) => (v === "pieza" || v === "gramo" ? v : "")
+async function guardarUnidadBase(id, v) {
+  if (v === undefined) return
+  if (!(await asegurarColumna(T.productos, COL_UNIDAD_BASE, "SingleLineText"))) {
+    throw new Error("No se pudo preparar la columna UnidadBase en NocoDB")
+  }
+  await nocoPatch(T.productos, { Id: id, [COL_UNIDAD_BASE]: unidadBaseValida(v) })
+}
 const nombreGrupo = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 80)
 const mismoGrupo = (a, b) => nombreGrupo(a).toLowerCase() === nombreGrupo(b).toLowerCase() && nombreGrupo(a) !== ""
 const miembrosDe = async (grupo) => soloActivos(await nocoGet(T.productos)).filter(p => mismoGrupo(p[COL_GRUPO], grupo))
@@ -1831,6 +1844,7 @@ app.post("/api/catalogo", async (req, res) => {
     if (nombreGrupo(req.body.grupo) && await asegurarColGrupo()) {
       await nocoPatch(T.productos, { Id: prod.Id, [COL_GRUPO]: nombreGrupo(req.body.grupo) })
     }
+    await guardarUnidadBase(prod.Id, req.body.unidadBase)
 
     const stockRow = await nocoPost(T.stock, {
       Descripcion: nombre,

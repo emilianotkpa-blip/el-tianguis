@@ -67,6 +67,13 @@ export function aplicarHoja(hoja) {
 // lo ignoraba, así que usaba el papel que tuviera Windows y la impresora
 // encogía la página entera para que cupiera en el rollo (letra cada vez más
 // chica según el papel o lo largo de la nota).
+//
+// Tope de alto por página: si la página pedida es más larga que el papel que
+// tiene configurado la impresora (en térmicas de 58 mm suele ser 210 o 297 mm),
+// Windows la encoge entera para que quepa y una nota larga sale diminuta. Con
+// el tope, la nota larga sigue en otra página a tamaño normal; cada producto
+// se queda completo en una de las dos (break-inside en styles.css).
+export const ALTO_MAX_ROLLO = 190
 export function imprimirNota() {
   const body = document.body
   const etiqueta = document.getElementById("elt-pagina")
@@ -76,10 +83,10 @@ export function imprimirNota() {
     const alto = [...document.querySelectorAll(".print-nota-wrapper")]
       .reduce((s, w) => s + w.getBoundingClientRect().height, 0)
     body.classList.remove("midiendo-nota")
-    if (alto > 0) {
-      const mm = Math.ceil(alto * 25.4 / 96) + 10   // + margen de abajo para el corte
-      etiqueta.textContent = `@page { size: ${anchoRollo()}mm ${mm}mm; margin: 0 0 6mm; }`
-    }
+    // Sin medida (no se alcanzó a dibujar) también se pide un tamaño válido:
+    // la regla de siempre ("48mm auto") el navegador la ignora.
+    const mm = alto > 0 ? Math.ceil(alto * 25.4 / 96) + 10 : ALTO_MAX_ROLLO   // + margen de abajo para el corte
+    etiqueta.textContent = `@page { size: ${anchoRollo()}mm ${Math.min(mm, ALTO_MAX_ROLLO)}mm; margin: 0 0 6mm; }`
   }
   body.classList.add("print-nota")
   try { window.print() } finally {

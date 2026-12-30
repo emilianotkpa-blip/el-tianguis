@@ -10,7 +10,7 @@ const textoCorto = (m) => {
   return [cuando, m.por, m.nuevo != null ? `${m.antes > 0 ? pesos(m.antes) : "sin precio"} → ${pesos(m.nuevo)}` : null].filter(Boolean).join(" · ")
 }
 import Modal from "../components/Modal"
-import { getCatalogo, patchProducto, postProducto, getNextCodigo, deleteProducto, subirImagenProducto, getProductosPendientes, resolverPendiente, asignarCodigo } from "../api"
+import { getCatalogo, patchProducto, postProducto, getNextCodigo, deleteProducto, subirImagenProducto, getProductosPendientes, resolverPendiente, asignarCodigo, postMovimiento } from "../api"
 import { fmtMoney, fmtNum, fmtBase, exportCSV, tipoLabel } from "../utils"
 import { TIPOS_CONFIG, TIPOS_LISTA, SUCURSALES } from "../data"
 import { TableSkeleton } from "../components/Skeleton"
@@ -18,6 +18,7 @@ import ProductoVista from "../components/ProductoVista"
 import { useComparador, MAX_COMPARAR } from "../components/Comparador"
 import Select from "../components/Select"
 import AjusteStock from "../components/AjusteStock"
+import InventarioInicial, { unidadesCaptura, baseCapturada } from "../components/InventarioInicial"
 import CampoImagen from "../components/CampoImagen"
 import { coincide } from "../buscar"
 import GruposPanel from "../components/GruposPanel"
@@ -25,6 +26,9 @@ import GruposPanel from "../components/GruposPanel"
 const emptyForm = {
   sku: "", tipo: "", name: "", marca: "", min: 5,
   costo: "", facturable: true, proveedor: "", invMaximo: "", codigoBarras: "", grupo: "",
+  // "" = la del tipo (bolsas en gramos, vasos en piezas…); "pieza" o "gramo"
+  // si este producto se cuenta distinto que los demás de su tipo
+  unidadBase: "",
 }
 
 // Genera un id único para presentaciones adicionales (multiPaq)
@@ -53,6 +57,8 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
   const [editing, setEditing]     = useState(null)
   const [showNew, setShowNew]     = useState(false)
   const [invAbierto, setInvAbierto] = useState(false)
+  // Inventario capturado al dar de alta: { centro: { cant, uni }, … }
+  const [invNuevo, setInvNuevo] = useState({})
   // Un producto nuevo no tiene dónde colgar la foto hasta crearse
   const [imagenPendiente, setImagenPendiente] = useState(null)
   const [form, setForm]           = useState(emptyForm)
@@ -111,6 +117,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
       proveedor: p.proveedor || "", invMaximo: p.invMaximo || "",
       codigoBarras: p.codigoBarras || "",
       grupo: p.grupo || "",
+      unidadBase: p.unidadBase || "",
     })
     const pres = Array.isArray(p.presentaciones) && p.presentaciones.length
       ? p.presentaciones.map(x => ({
@@ -130,6 +137,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
   const openNew = async () => {
     setShowNew(true)
     setForm(emptyForm)
+    setInvNuevo({})
     setPresentaciones([])
     try {
       const { next } = await getNextCodigo()
@@ -137,7 +145,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
       setForm(f => ({ ...f, sku, codigoBarras: f.codigoBarras || (registrandoRef.current ? sku : "") }))
     } catch {}
   }
-  const closeModal = () => { setEditing(null); setShowNew(false); setInvAbierto(false); setImagenPendiente(null); setRegistrando(null) }
+  const closeModal = () => { setEditing(null); setShowNew(false); setInvAbierto(false); setInvNuevo({}); setImagenPendiente(null); setRegistrando(null) }
 
   const [confirmDel, setConfirmDel] = useState(null)
   const [deleting, setDeleting]     = useState(false)
@@ -267,7 +275,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
   const copiarDelGrupo = () => {
     const b = baseDelGrupo
     if (!b) return
-    setForm(f => ({ ...f, tipo: b.tipo, marca: f.marca || b.marca || "", proveedor: f.proveedor || b.proveedor || "", costo: f.costo || b.costo || "", facturable: b.facturable !== false }))
+    setForm(f => ({ ...f, tipo: b.tipo, unidadBase: b.unidadBase || "", marca: f.marca || b.marca || "", proveedor: f.proveedor || b.proveedor || "", costo: f.costo || b.costo || "", facturable: b.facturable !== false }))
     setPresentaciones((b.presentaciones ?? []).map(x => ({
       ...x,
       activo:        x.activo !== false,
@@ -343,6 +351,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
     setForm(f => ({
       ...f,
       tipo: nuevoTipo,
+      unidadBase: cfg?.unidadBase ?? "pieza",
       name: pend
         ? (cfg?.prefijo && !pend.nombre.startsWith(cfg.prefijo) ? `${cfg.prefijo} ${pend.nombre}` : pend.nombre)
         : cfg ? (cfg.prefijo ? cfg.prefijo + " " : "") : f.name,
@@ -478,14 +487,29 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
         // precio legacy = primera presentación activa con factor > 0
         precio: presActivas.find(p => p.factor)?.precio ? parseFloat(presActivas.find(p => p.factor).precio) : 0,
         piezasPorUnidad: presActivas.find(p => p.nivel === "pieza")?.factor ?? 1,
+        unidadBase: unidad,
       }
       if (editing) { await patchProducto(editing._id, payload) }
       else {
         const creado = await postProducto({ sku: form.sku, ...payload })
+        // El inventario capturado arriba entra como una entrada normal por
+        // sucursal, con su desglose por empaque. El producto ya existe aunque
+        // alguna falle: se avisa cuál, para capturarla después desde Editar.
+        const capt = baseCapturada(invNuevo, unidadesCaptura(presActivas, unidad))
+        const fallidas = []
+        for (const [suc, { n, u }] of Object.entries(capt)) {
+          const s = SUCURSALES.find(x => x.id === suc)
+          await postMovimiento({
+            tipo: "Entrada", producto_codigo: parseInt(form.sku, 10), sucursal: s?.short ?? suc,
+            cantidad: n, nivel: u.nivel, factor: u.factor,
+            descripcion: form.name, observaciones: "Inventario inicial (alta del producto)",
+          }).catch(() => fallidas.push(s?.short ?? suc))
+        }
+        if (fallidas.length) addToast({ kind: "warn", msg: `El producto se creó, pero no se pudo registrar el inventario de ${fallidas.join(", ")}` })
         if (registrando) {
-          // Cierra el pendiente y arranca el inventario en 100 por sucursal
-          await resolverPendiente({ clave: registrando.clave, sku: form.sku, stockInicial: true })
-            .then(() => addToast({ kind: "ok", msg: `Registrado con código ${form.sku} · inventario inicial 100 por sucursal` }))
+          // Cierra el pendiente; si no se capturó inventario, arranca en 100 por sucursal
+          await resolverPendiente({ clave: registrando.clave, sku: form.sku, stockInicial: Object.keys(capt).length === 0 })
+            .then((r) => addToast({ kind: "ok", msg: `Registrado con código ${form.sku}${r?.stockInicial ? " · inventario inicial 100 por sucursal" : ""}` }))
             .catch(() => addToast({ kind: "warn", msg: "El producto se creó, pero no se pudo quitar de pendientes" }))
           cargarPendientes()
         }
@@ -518,6 +542,14 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
   )
 
   const cfg = TIPOS_CONFIG[form.tipo]
+  // En qué se cuenta el stock de este producto: lo elegido en el formulario o,
+  // si no, lo de su tipo
+  const unidad = form.unidadBase || cfg?.unidadBase || "pieza"
+  const esGramoF = unidad === "gramo"
+  // Cambiar la unidad de un producto con existencias las volvería otra cosa
+  // (100 piezas pasarían a ser 100 g): solo se permite con el stock en cero.
+  const stockEditando = editing ? Object.values(editing.stock ?? {}).reduce((s, v) => s + (Number(v) || 0), 0) : 0
+  const unidadBloqueada = !!editing && stockEditando !== 0
   // Presentaciones que pueden ser referenciadas por caja/bulto como "contiene N × paq"
   const availablePaqs = presentaciones.filter(p =>
     p.nivel === "paquete" || (p.nivel === "gramo" && p.factor >= 1000)
@@ -855,6 +887,20 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
       >
         <div style={{ display: "flex", flexDirection: "column", gap: 0 }}>
 
+          {/* Producto nuevo: el inventario se captura aquí y se guarda con él */}
+          {!editing && (
+            <InventarioInicial
+              abierto={invAbierto}
+              onToggle={() => setInvAbierto(v => !v)}
+              captura={invNuevo}
+              onCaptura={setInvNuevo}
+              presentaciones={presentaciones}
+              unidadBase={unidad}
+              user={user}
+              listo={!!form.tipo && presentaciones.length > 0}
+            />
+          )}
+
           {/* Inventario: mover stock sin salir a la pantalla de Inventarios */}
           {editing && (
             <div className="inv-edicion">
@@ -1003,8 +1049,25 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
             <div style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 14 }}>
               <div style={{ fontWeight: 600, fontSize: 13, marginBottom: 10 }}>
                 Presentaciones y precios
-                <span style={{ fontWeight: 400, color: "var(--text-muted)", marginLeft: 8, fontSize: 11 }}>
-                  {cfg?.unidadBase === "gramo" ? "Stock en gramos" : "Stock en piezas"}
+              </div>
+              {/* Piezas o gramos: lo normal viene del tipo, pero un producto
+                  puede venderse por peso aunque los de su tipo vayan por pieza */}
+              <div className="unidad-elegir">
+                <span className="unidad-elegir-txt">Se cuenta en</span>
+                <div className="unidad-seg" role="radiogroup" aria-label="Unidad del inventario">
+                  {[["pieza", "Piezas"], ["gramo", "Gramos (kilaje)"]].map(([v, l]) => (
+                    <button
+                      key={v} type="button" role="radio" aria-checked={unidad === v}
+                      className={"unidad-op" + (unidad === v ? " activa" : "")}
+                      disabled={unidadBloqueada}
+                      onClick={() => setForm(f => ({ ...f, unidadBase: v }))}
+                    >{l}</button>
+                  ))}
+                </div>
+                <span className="unidad-elegir-ayuda">
+                  {unidadBloqueada
+                    ? "Tiene inventario: para cambiarlo, déjalo primero en cero"
+                    : esGramoF ? "Cada presentación dice cuántos gramos trae (p. ej. 10 g, 250 g, 1000 g)" : "Cada presentación dice cuántas piezas trae"}
                 </span>
               </div>
 
@@ -1047,7 +1110,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
                             ? (
                               <span style={{ fontSize: 10, color: "var(--text-muted)", fontStyle: pres.factor ? "normal" : "italic" }}>
                                 {pres.factor > 0
-                                  ? (cfg?.unidadBase === "gramo"
+                                  ? (esGramoF
                                       ? (pres.factor >= 1000 ? `${pres.factor / 1000} kg` : `${pres.factor} g`)
                                       : `${pres.factor} pzs`)
                                   : "define abajo"}
@@ -1064,7 +1127,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
                           }
                           {!((pres.nivel === "caja" || pres.nivel === "bulto") && availablePaqs.length > 0) && (
                             <span style={{ fontSize: 10, color: "var(--text-muted)" }}>
-                              {cfg?.unidadBase === "gramo" ? "g" : "pzs"}
+                              {esGramoF ? "g" : "pzs"}
                             </span>
                           )}
                         </div>
@@ -1132,7 +1195,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
                           />
                           {pres.contieneN && pres.contienePres && pres.factor > 0 && (
                             <span style={{ fontSize: 10, color: "var(--ok)", fontWeight: 600 }}>
-                              = {cfg?.unidadBase === "gramo"
+                              = {esGramoF
                                 ? (pres.factor >= 1000 ? `${pres.factor / 1000} kg total` : `${pres.factor} g total`)
                                 : `${pres.factor} pzs total`}
                             </span>

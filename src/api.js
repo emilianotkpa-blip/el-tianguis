@@ -79,7 +79,8 @@ export const getCatalogo        = ()       => apiFetch("/api/catalogo").then(pro
   prods.map(p => ({
     ...p,
     presentaciones: Array.isArray(p.presentaciones) ? p.presentaciones : [],
-    unidadBase: TIPOS_CONFIG[p.tipo]?.unidadBase ?? "pieza",
+    // Un producto puede tener la suya (uno por kilo en un tipo de piezas)
+    unidadBase: p.unidadBase || TIPOS_CONFIG[p.tipo]?.unidadBase || "pieza",
   }))
 )
 export const getNextCodigo      = ()       => apiFetch("/api/catalogo/next-codigo")
