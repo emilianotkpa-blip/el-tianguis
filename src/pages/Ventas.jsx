@@ -18,6 +18,8 @@ import { fmtMoney, fmtBase, todayISO, tipoLabel, precioMenudeo } from "../utils"
 import { evaluarPromos, sugerenciasPromos, describirRegla, simularRegla, soloProductos } from "../promos"
 import JsBarcode from "jsbarcode"
 import { coincide } from "../buscar"
+import NotasEsperaBarra from "../components/NotasEspera"
+import { ponerEnEspera, sacarDeEspera, nombreDe } from "../notasEspera"
 
 const STEPS = ["Llenar carrito", "Verificar pedido", "Enviar a caja"]
 
@@ -340,6 +342,50 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
         .finally(() => { creatingRef.current = false })
     }
   }
+
+  // ── Notas en espera (las mismas que ve Venta rápida en esta computadora) ──
+  // La nota en espera no guarda el borrador: se cancela para que no aparte
+  // mercancía ni folio mientras nadie la toca. Al retomarla se pide uno nuevo.
+  const retomadaRef = useRef(false)
+  useEffect(() => {
+    if (!retomadaRef.current || !cart.length || borradorId) return
+    retomadaRef.current = false
+    asegurarBorrador()
+  }, [cart, borradorId])
+  const guardarActual = () => ponerEnEspera({ cart, cliente, domicilio, sucursal: suc, vendedor: user?.name, origen: "ventas" })
+  const ponerActualEnEspera = () => {
+    if (!cart.length || step !== 0) return
+    const n = guardarActual()
+    resetVenta()
+    addToast({ kind: "ok", msg: `En espera: ${nombreDe(n)}. Ya puedes atender al siguiente` })
+  }
+  const retomar = (n) => {
+    const nota = sacarDeEspera(n.id)
+    if (!nota) return
+    const habia = cart.length > 0
+    if (habia) guardarActual()
+    if (borradorId) cancelarBorrador(borradorId).catch(() => {})
+    sessionStorage.removeItem(DRAFT_KEY)
+    creatingRef.current = false
+    setBorradorId(null); setFolio(null)
+    retomadaRef.current = true
+    setCart(nota.cart); setCliente(nota.cliente || "Mostrador")
+    setDomicilio(nota.domicilio ? { ...nota.domicilio } : null)
+    setStep(0); setNotaAbierta(true)
+    listoParaOtro()
+    addToast({ kind: "ok", msg: habia ? `Retomada ${nombreDe(nota)} · la anterior quedó en espera` : `Retomada ${nombreDe(nota)}` })
+  }
+  useEffect(() => {
+    const onKey = (e) => {
+      if (e.key !== "F8") return
+      e.preventDefault()
+      if (presModal || pesando || cajaModal || preciosModal || libreAbierto != null || verPaquetes) return
+      if (document.querySelector(".modal-backdrop, .select-menu")) return
+      ponerActualEnEspera()
+    }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  })
 
   // Completar un paquete desde la sugerencia: agrega justo lo que falta
   const agregarSugerencia = (sug) => {
@@ -1194,6 +1240,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
               <span className="cart-total-movil">{fmtMoney(total)}</span>
               <span className={"count" + (cartPulse ? " bump" : "")}>{cart.reduce((s, it) => s + it.qty, 0)} arts.</span>
             </div>
+            <NotasEsperaBarra suc={suc} hayNota={cart.length > 0} onGuardar={ponerActualEnEspera} onRetomar={retomar} />
             <div className="cart-items">
               {cart.length === 0
                 ? <div className="cart-empty"><div className="big"><Icon name="cart" size={28} /></div><div>Selecciona productos<br />para armar la nota</div></div>

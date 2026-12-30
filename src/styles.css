@@ -5741,7 +5741,7 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .vr-vista .unidad-op { display: inline-flex; align-items: center; gap: 6px; }
 .tb-grid {
   flex: 1; min-height: 0;
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 12px;
 }
 .tb-panel {
   display: flex; flex-direction: column; min-height: 0;
@@ -5751,6 +5751,7 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 }
 .tb-panel:nth-child(2) { animation-delay: 60ms; }
 .tb-panel:nth-child(3) { animation-delay: 120ms; }
+.tb-panel:nth-child(4) { animation-delay: 180ms; }
 .tb-panel-cab {
   display: flex; align-items: center; gap: 8px; padding: 0 12px; min-height: 46px;
   border-bottom: 1px solid var(--border); color: var(--wine-700);
@@ -5797,16 +5798,56 @@ button.tb-fila:hover, .tb-fila-pc:hover { background: var(--bg-sunken); border-c
 }
 .tb-detalle-fila { display: flex; justify-content: space-between; gap: 8px; }
 .tb-detalle-obs { font-size: 11.5px; margin-top: 2px; }
-/* Pantallas medianas: dos columnas y la tercera abajo */
-@media (max-width: 1280px) {
-  .tb-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); overflow-y: auto; }
-  .tb-panel:nth-child(3) { grid-column: 1 / -1; }
-}
+/* Pantallas angostas: un panel debajo del otro */
 @media (max-width: 900px) {
-  .tb-grid { grid-template-columns: 1fr; max-height: 46vh; }
+  .tb-grid { grid-template-columns: 1fr; grid-template-rows: none; max-height: 46vh; overflow-y: auto; }
   .tb-panel { min-height: 180px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .tb-panel, .tb-detalle { animation: none; }
   .tb-fila { transition: none; }
+}
+
+/* ── Notas en espera: Ventas, Venta rápida y Tablero ── */
+.ne-barra { border-bottom: 1px solid var(--border); padding: 6px 10px; display: flex; flex-direction: column; gap: 6px; }
+.ne-barra-cab { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ne-toggle {
+  display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px; margin-left: -6px;
+  border: 0; border-radius: 6px; background: transparent; color: var(--text-muted);
+  font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer;
+}
+.ne-toggle:not(:disabled):hover { background: var(--bg-sunken); color: var(--text); }
+.ne-toggle:disabled { cursor: default; opacity: .7; }
+.ne-toggle:focus-visible { outline: 2px solid var(--gold-500); outline-offset: 1px; }
+.ne-flecha { transition: transform var(--dur-fast) var(--ease); }
+.ne-flecha.abierta { transform: rotate(180deg); }
+.ne-barra .btn .kbd { margin-left: 2px; }
+.ne-lista {
+  display: flex; flex-direction: column; gap: 3px; max-height: 210px; overflow-y: auto;
+  animation: riseIn var(--dur) var(--ease-out) backwards;
+}
+.ne-fila {
+  display: flex; align-items: stretch; gap: 2px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--bg-elev);
+  transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.ne-fila:hover { border-color: var(--border-strong); background: var(--bg-sunken); }
+.ne-retomar {
+  flex: 1; min-width: 0; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 9px 10px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: 8px;
+}
+.ne-fila.compacta .ne-retomar { padding: 6px 8px; }
+.ne-retomar:focus-visible, .ne-quitar:focus-visible { outline: 2px solid var(--gold-500); outline-offset: 1px; }
+.ne-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ne-nombre { font-size: var(--fs-sm); font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ne-sub { font-size: 11.5px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ne-total { font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: 600; white-space: nowrap; }
+.ne-quitar {
+  flex-shrink: 0; width: 30px; display: grid; place-items: center; border: 0; border-left: 1px solid var(--border);
+  background: transparent; color: var(--text-muted); cursor: pointer; border-radius: 0 8px 8px 0;
+}
+.ne-quitar:hover { color: var(--err); }
+@media (prefers-reduced-motion: reduce) {
+  .ne-lista { animation: none; }
+  .ne-flecha, .ne-fila { transition: none; }
 }

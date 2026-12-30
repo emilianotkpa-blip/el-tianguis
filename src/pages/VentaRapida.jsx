@@ -15,6 +15,8 @@ import { coincide } from "../buscar"
 import { imprimirNota as imprimirNotaRollo } from "../impresion"
 import ClienteEntrega from "../components/ClienteEntrega"
 import TableroMostrador from "../components/TableroMostrador"
+import NotasEsperaBarra from "../components/NotasEspera"
+import { ponerEnEspera, sacarDeEspera, nombreDe } from "../notasEspera"
 
 // Vista de Venta rápida, de cada equipo: "normal" (los productos a la vista) o
 // "tablero" (envíos, pedidos y últimas notas; los productos salen al buscar).
@@ -381,10 +383,37 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     imprimirNotaRollo()
   }
 
+  // ── Notas en espera: se guarda la actual y se atiende al siguiente ──
+  const guardarActual = () => ponerEnEspera({ cart, cliente, domicilio, sucursal: suc, vendedor: user?.name, origen: "rapida" })
+  const ponerActualEnEspera = () => {
+    if (!cart.length || cobrada) return
+    const n = guardarActual()
+    nuevaVenta()
+    addToast({ kind: "ok", msg: `En espera: ${nombreDe(n)}. Ya puedes atender al siguiente` })
+    setTimeout(() => searchRef.current?.focus(), 0)
+  }
+  // Retomar una: si hay otra a medias, esa se queda en espera en su lugar
+  const retomar = (n) => {
+    const nota = sacarDeEspera(n.id)
+    if (!nota) return
+    if (cart.length) guardarActual()
+    setCobrada(null); setSearch("")
+    setCart(nota.cart); setCliente(nota.cliente || "Mostrador")
+    setDomicilio(nota.domicilio ? { ...nota.domicilio, surte: nota.domicilio.surte || suc } : null)
+    setPagos([{ metodo: "Efectivo", monto: "" }]); setFolioTerminal("")
+    addToast({ kind: "ok", msg: cart.length ? `Retomada ${nombreDe(nota)} · la anterior quedó en espera` : `Retomada ${nombreDe(nota)}` })
+    setTimeout(() => searchRef.current?.focus(), 0)
+  }
+
   // Enter cobra cuando hay carrito y el buscador está vacío
   useEffect(() => {
     const onKey = (e) => {
       if (document.querySelector(".vr-overlay .modal-backdrop, .vr-overlay .pm-overlay")) return
+      if (e.key === "F8") {
+        e.preventDefault()
+        if (!presProducto && !pesando && libreAbierto == null) ponerActualEnEspera()
+        return
+      }
       if (e.key === "Escape" && !cobrada) {
         // Desde el cobro, Esc regresa al buscador; sin nada en la nota, cierra.
         if (pagoRefs.current.includes(e.target) || e.target === folioRef.current) { e.preventDefault(); setFilaPago(-1); searchRef.current?.focus(); return }
@@ -507,7 +536,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
             </div>
 
             {enTablero && !search.trim() ? (
-              <TableroMostrador suc={suc} user={user} addToast={addToast} refrescar={ventas} />
+              <TableroMostrador suc={suc} user={user} addToast={addToast} refrescar={ventas} onRetomar={retomar} />
             ) : (
             <div className="vr-grid" ref={gridRef}>
               {cargando
@@ -543,6 +572,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
 
           {/* Cobro */}
           <div className="vr-cobro">
+            <NotasEsperaBarra suc={suc} hayNota={cart.length > 0} onGuardar={ponerActualEnEspera} onRetomar={retomar} />
             <div className="vr-items">
               {cart.length === 0
                 ? <div className="vr-vacio">Escanea un producto para empezar</div>

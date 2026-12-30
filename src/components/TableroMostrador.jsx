@@ -5,6 +5,8 @@ import { getPedidosMercancia, getPedidosClientes, patchPedidoCliente, getHistori
 import { PedidoCard, ESTADOS, normEst, parseMeta, parseItems, pedidosDeSucursal } from "../pages/PedidosMercancia"
 import { badge as badgePedidoCliente, fmtEntrega } from "../pages/PedidosClientes"
 import { fmtMoney, todayISO, fmtDateTime } from "../utils"
+import { FilaEspera, DescartarEspera } from "./NotasEspera"
+import { useNotasEspera, totalDe } from "../notasEspera"
 
 // Tablero de Venta rápida: en sucursales con poco movimiento, quien cobra
 // también atiende, así que a un lado del cobro ve los envíos de mercancía,
@@ -32,7 +34,7 @@ const mismoDia = (ts, dia) => {
 const sucDe = (v) => String(v ?? "").toLowerCase().includes("repostero") ? "repostero"
   : String(v ?? "").toLowerCase().includes("bodega") ? "bodega" : "centro"
 
-export default function TableroMostrador({ suc, user, addToast, refrescar = 0 }) {
+export default function TableroMostrador({ suc, user, addToast, refrescar = 0, onRetomar }) {
   const esBodega = suc === "bodega"
   const hoy = todayISO()
   const [pm, setPm]         = useState(null)   // null: cargando
@@ -44,6 +46,8 @@ export default function TableroMostrador({ suc, user, addToast, refrescar = 0 })
   const [notaAbierta, setNotaAbierta] = useState(null)
   const [confirmar, setConfirmar] = useState(null)   // { pedido, paso }
   const [guardando, setGuardando] = useState(false)
+  const enEspera = useNotasEspera(suc)
+  const [descartar, setDescartar] = useState(null)
 
   const cargar = useCallback(async () => {
     const [a, b, c] = await Promise.allSettled([
@@ -204,6 +208,18 @@ export default function TableroMostrador({ suc, user, addToast, refrescar = 0 })
     <div className="tb-grid">
       <section className="tb-panel">
         <header className="tb-panel-cab">
+          <Icon name="pause" size={15} />
+          <h3>Notas en espera</h3>
+          {enEspera.length > 0 && <span className="tb-total-hoy">{enEspera.length} · <strong>{fmtMoney(enEspera.reduce((s, n) => s + totalDe(n.cart), 0))}</strong></span>}
+        </header>
+        <div className="tb-panel-cuerpo">
+          {enEspera.length === 0 && <div className="tb-vacio">Sin notas en espera. Con productos en la nota, <kbd className="kbd">F8</kbd> la guarda aquí para atender al siguiente.</div>}
+          {enEspera.map(n => <FilaEspera key={n.id} nota={n} onRetomar={onRetomar} onDescartar={setDescartar} />)}
+        </div>
+      </section>
+
+      <section className="tb-panel">
+        <header className="tb-panel-cab">
           <Icon name="truck" size={15} />
           <h3>{esBodega ? "Envíos a sucursales" : "Mercancía de bodega"}</h3>
           {envios.activos.length > 0 && <span className="tb-cuenta">{envios.activos.length}</span>}
@@ -244,6 +260,8 @@ export default function TableroMostrador({ suc, user, addToast, refrescar = 0 })
           {(notas ?? []).slice(0, 25).map(filaNota)}
         </div>
       </section>
+
+      <DescartarEspera nota={descartar} onClose={() => setDescartar(null)} />
 
       {/* El envío completo, con sus mismos botones que en Pedidos Mercancía */}
       <Modal open={!!envioAbierto} onClose={() => setEnvioSel(null)} large

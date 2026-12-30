@@ -49,6 +49,7 @@ const PATHS = {
   transfer: <><path d="M2.5 6h12l-3-3"/><path d="M15.5 12h-12l3 3"/></>,
   credit: <><circle cx="9" cy="9" r="7"/><path d="M9 5v4l2.5 1.5"/></>,
   keyboard: <><rect x="1.5" y="4.5" width="15" height="9" rx="1.5"/><path d="M4.5 7.5h.5M7.5 7.5h.5M10.5 7.5h.5M13.5 7.5h.5M6 10.5h6"/></>,
+  pause: <><circle cx="9" cy="9" r="7"/><path d="M7.2 6.2v5.6M10.8 6.2v5.6"/></>,
   scale: <><path d="M9 2v14M5 16h8"/><path d="M3 6l6-2 6 2"/><path d="M1 10c0-2 2-4 5-4s5 2 5 4H1z"/><path d="M7 10c0-2 2-4 5-4s5 2 5 4H7z"/></>,
 }
 
