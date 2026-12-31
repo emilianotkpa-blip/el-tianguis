@@ -1503,6 +1503,9 @@ async function aplicarPrecio(p, { presId, presLabel, mayoreo, precio, por }) {
     const campo = mayoreo ? "precioMayoreo" : "precio"
     antes = Number(pres[i][campo]) || 0
     pres[i] = { ...pres[i], [campo]: precio }
+    // Poner precio de mayoreo es encenderlo: sin la casilla, Ventas no lo
+    // usa (en una caja es «Precio real de la caja»). Con 0 se apaga.
+    if (mayoreo) pres[i].mayoreo = Number(precio) > 0
     update.Presentaciones = JSON.stringify(pres)
     llave = llavePrecio(String(pres[i].id), mayoreo)
   } else if (mayoreo) {
