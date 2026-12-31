@@ -10,6 +10,7 @@ import { llevarNota, cancelarNota } from "../api"
 import LlevarModal from "../components/LlevarModal"
 import { useReglasCliente, aplicarPreciosCliente, conPrecioRealCaja } from "../preciosCliente"
 import EtiquetaPrecio from "../components/EtiquetaPrecio"
+import EditarProductoRapido from "../components/EditarProductoRapido"
 import Modal from "../components/Modal"
 import { getCatalogo, postNota, cobrarNota, getPromos, actualizarPrecio, precioGrupo, getPerfil, getClientes } from "../api"
 import PrecioEditable from "../components/PrecioEditable"
@@ -48,6 +49,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   const [presProducto, setPres]   = useState(null)
   const [pesando, setPesando]     = useState(null)   // producto en la báscula
   const [libreAbierto, setLibreAbierto] = useState(null)   // null | nombre inicial
+  const [editarSku, setEditarSku] = useState(null)          // producto abierto para editar (la nota sigue)
   const [pagos, setPagos]         = useState([{ metodo: "Efectivo", monto: "" }])
   const [folioTerminal, setFolioTerminal] = useState("")
   const conIva = false   // el IVA ya no se cobra desde ventas
@@ -521,12 +523,22 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     }
     else if (k === "Enter" && qtyInput) { e.preventDefault(); qtyInput.focus(); qtyInput.select() }
     else if (k === "Escape") { e.preventDefault(); searchRef.current?.focus() }
+    else if ((k === "e" || k === "E") && it.tipo !== "libre") { e.preventDefault(); setEditarSku(it.sku) }
+  }
+  // Al cerrar el editor: si se guardó, se recarga el catálogo (la nota queda igual)
+  const cerrarEditor = (guardado) => {
+    setEditarSku(null)
+    if (guardado) {
+      getCatalogo().then(setProductos).catch(() => {})
+      addToast({ kind: "ok", msg: "Producto guardado. La nota sigue igual: si cambiaste el precio, quita el renglón y vuelve a agregarlo" })
+    }
+    setTimeout(() => { if (!enfocarLinea()) searchRef.current?.focus() }, 60)
   }
 
   // Enter cobra cuando hay carrito y el buscador está vacío
   useEffect(() => {
     const onKey = (e) => {
-      if (llevar || document.querySelector(".modal-backdrop, .pm-overlay")) return
+      if (llevar || editarSku || document.querySelector(".modal-backdrop, .pm-overlay")) return
       const hayVentanita = presProducto || pesando || libreAbierto != null
       const F = { F2: 1, F3: 1, F4: 1, F6: 1, F7: 1, F9: 1, F10: 1 }
       if (F[e.key]) {
@@ -731,6 +743,11 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                       </div>
                     </div>
                     <div className="vr-item-acciones">
+                      {it.tipo !== "libre" && (
+                        <button type="button" className="vr-item-editar" tabIndex={-1} onClick={() => setEditarSku(it.sku)} title="Editar producto (E) · la nota no se pierde" aria-label={`Editar ${it.name}`}>
+                          <Icon name="edit" size={13} />
+                        </button>
+                      )}
                       <div className="qty-stepper">
                         <button onClick={() => setQty(it.key, it.qty - 1)}>−</button>
                         <input
@@ -890,9 +907,12 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
             onAgregar: (g, m) => { agregarMonto(presProducto, g, m); setPres(null); setSearch(""); searchRef.current?.focus() },
           } : null}
           onPesar={() => { setPesando(presProducto); setPres(null) }}
+          onEditar={() => { setEditarSku(presProducto.sku); setPres(null) }}
           onClose={() => { setPres(null); searchRef.current?.focus() }}
         />
       )}
+
+      <EditarProductoRapido sku={editarSku} user={user} sucursal={sucursal} addToast={addToast} onCerrar={cerrarEditor} />
 
       <LlevarModal open={!!llevar} cliente={cliente} total={total} folio={llevar?.folio} faltantes={llevar?.faltantes}
         guardando={llevando} onConfirmar={confirmarLlevar} onClose={cerrarLlevar} />

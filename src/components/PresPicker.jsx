@@ -19,7 +19,7 @@ const cantidadDe = (producto, p) => {
 // porMonto (solo Venta rápida): { precioKilo, onAgregar(gramos, monto) }. Se escribe
 // cuánto dinero se vendió y sale el kilaje con el precio del kilo.
 // onPesar: abre la báscula con este producto (lo que se vende por peso).
-export default function PresPicker({ producto, suc, onSelect, onClose, cart, onAgregarPieza, porMonto, onPesar }) {
+export default function PresPicker({ producto, suc, onSelect, onClose, cart, onAgregarPieza, porMonto, onPesar, onEditar }) {
   const conBascula = Boolean(onPesar) && sePesa(producto)
   const [monto, setMonto] = useState("")
   const montoRef = useRef(null)
@@ -56,10 +56,12 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
       // B: directo a la báscula (también desde el monto, que solo lleva números)
       const enTexto = e.target?.tagName === "INPUT" && e.target.type !== "number"
       if (conBascula && (e.key === "b" || e.key === "B") && !enTexto) { e.preventDefault(); onPesar() }
+      // E: editar el producto (la nota no se pierde)
+      if (onEditar && (e.key === "e" || e.key === "E") && (e.target?.tagName !== "INPUT" || e.target.type === "number")) { e.preventDefault(); onEditar() }
     }
     document.addEventListener("keydown", onKey)
     return () => document.removeEventListener("keydown", onKey)
-  }, [onClose, conBascula, onPesar])
+  }, [onClose, conBascula, onPesar, onEditar])
   const niveles = producto.stockNiveles?.[suc] ?? {}
   const baseStock = producto.stock?.[suc] ?? 0
   const paqDisp   = niveles.paq   ?? 0
@@ -74,7 +76,14 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
   return (
     <div className="pres-backdrop" onClick={onClose}>
       <div className="pres-sheet" ref={hojaRef} onClick={e => e.stopPropagation()}>
-        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 2, color: "var(--text)" }}>{producto.name}</div>
+        <div className="pres-cab">
+          <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 2, color: "var(--text)" }}>{producto.name}</div>
+          {onEditar && (
+            <button type="button" className="btn btn-ghost btn-sm pres-editar" onClick={onEditar} title="Editar este producto (la nota no se pierde)">
+              <Icon name="edit" size={12} /> Editar <kbd className="kbd kbd-atajo">E</kbd>
+            </button>
+          )}
+        </div>
         <div style={{ fontSize: 12, color: "var(--text-muted)", marginBottom: 16 }}>
           {paqDisp > 0 && <span>Paq sueltos: <strong>{paqDisp}</strong> · </span>}
           {piezaDisp > 0 && <span>Piezas: <strong>{piezaDisp}</strong> · </span>}

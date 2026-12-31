@@ -61,7 +61,10 @@ function buildPresFromTipo(tipoId) {
   return cfg.presentaciones.map(p => ({ ...p, precio: "", codigoBarras: "" }))
 }
 
-export default function ProductosPage({ addToast, user, sucursalActiva }) {
+// editarSku: modo "solo editor" (se abre desde Ventas o Venta rápida sobre la
+// nota). Muestra únicamente la ventana de editar ese producto; al cerrar o
+// guardar avisa con onCerrarEditor(guardado) y la nota sigue igual.
+export default function ProductosPage({ addToast, user, sucursalActiva, editarSku, onCerrarEditor }) {
   const [productos, setProductos] = useState([])
   const [loading, setLoading]     = useState(true)
   const [error, setError]         = useState(null)
@@ -167,7 +170,10 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
       setForm(f => ({ ...f, sku, codigoBarras: f.codigoBarras || (registrandoRef.current ? sku : "") }))
     } catch {}
   }
-  const closeModal = () => { setEditing(null); setShowNew(false); setInvAbierto(false); setInvNuevo({}); setImagenPendiente(null); setRegistrando(null) }
+  const closeModal = (guardado = false) => {
+    setEditing(null); setShowNew(false); setInvAbierto(false); setInvNuevo({}); setImagenPendiente(null); setRegistrando(null)
+    if (editarSku) onCerrarEditor?.(guardado === true)
+  }
 
   const [confirmDel, setConfirmDel] = useState(null)
   const [deleting, setDeleting]     = useState(false)
@@ -192,6 +198,15 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
     finally { setLoading(false) }
   }
   useEffect(() => { cargar() }, [])
+  // Modo solo editor: en cuanto llega el catálogo se abre el producto
+  const abiertoRef = useRef(false)
+  useEffect(() => {
+    if (!editarSku || abiertoRef.current || loading) return
+    const p = productos.find(x => x.sku === editarSku)
+    abiertoRef.current = true
+    if (p) openEdit(p)
+    else { addToast({ kind: "warn", msg: "Ese producto no está en el catálogo" }); onCerrarEditor?.(false) }
+  }, [editarSku, loading, productos])
   // Recarga sin la pantalla de carga: lo usan los grupos para no cerrarse
   const recargarCatalogo = async () => {
     try { setProductos(await getCatalogo()) } catch (err) { addToast({ kind: "err", msg: err.message }) }
@@ -553,7 +568,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
         }
       }
       addToast({ kind: "ok", msg: editing ? "Producto actualizado" : "Producto creado" })
-      closeModal(); cargar()
+      closeModal(true); if (!editarSku) cargar()
     } catch (err) { addToast({ kind: "err", msg: err.message }) }
     finally { setSaving(false) }
   }
@@ -609,7 +624,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
   )
 
   return (
-    <div className="page">
+    <div className={"page" + (editarSku ? " prod-solo-editor" : "")}>
       <div className="page-header">
         <div>
           <h1 className="page-title">Catálogo de productos</h1>

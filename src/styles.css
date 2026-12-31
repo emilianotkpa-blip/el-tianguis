@@ -6039,3 +6039,12 @@ tr.su-pagado td { background: color-mix(in srgb, var(--ok) 4%, transparent); }
 .vr-item:focus-visible { outline: 2px solid var(--wine-600); outline-offset: 1px; background: color-mix(in srgb, var(--wine-600) 6%, transparent); }
 .vr-tablero-teclas { display: contents; }
 .vr-tablero-teclas .tb-panel-cuerpo button:focus-visible { outline: 2px solid var(--wine-600); outline-offset: 1px; }
+
+/* ── Editar producto desde la nota (Ventas / Venta rápida) ── */
+.editor-rapido .modal-backdrop { z-index: 400; }
+.prod-solo-editor > :not(.modal-backdrop) { display: none !important; }
+.prod-solo-editor { padding: 0; min-height: 0; }
+.vr-item-editar { border: 1px solid var(--border); background: var(--bg-card); color: var(--text-muted); border-radius: 8px; width: 28px; height: 28px; display: grid; place-items: center; cursor: pointer; }
+.vr-item-editar:hover, .cart-editar:hover { color: var(--wine-600); border-color: var(--wine-600); }
+.pres-cab { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.pres-editar { flex-shrink: 0; }

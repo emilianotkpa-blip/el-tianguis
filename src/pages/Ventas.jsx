@@ -21,6 +21,7 @@ import { coincide } from "../buscar"
 import NotasEsperaBarra from "../components/NotasEspera"
 import { useReglasCliente, aplicarPreciosCliente, conPrecioRealCaja } from "../preciosCliente"
 import EtiquetaPrecio from "../components/EtiquetaPrecio"
+import EditarProductoRapido from "../components/EditarProductoRapido"
 import { ponerEnEspera, sacarDeEspera, nombreDe } from "../notasEspera"
 
 const STEPS = ["Llenar carrito", "Verificar pedido", "Enviar a caja"]
@@ -87,6 +88,15 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
 
   // Selector de presentación
   const [presModal, setPresModal] = useState(null)
+  const [editarSku, setEditarSku] = useState(null)   // producto abierto para editar (la nota sigue)
+  const cerrarEditor = (guardado) => {
+    setEditarSku(null)
+    if (guardado) {
+      getCatalogo().then(setProductos).catch(() => {})
+      addToast({ kind: "ok", msg: "Producto guardado. La nota sigue igual: si cambiaste el precio, quita el renglón y vuelve a agregarlo" })
+    }
+    setTimeout(() => searchRef.current?.focus(), 60)
+  }
   // Producto en la báscula (se abre sobre el catálogo, la nota sigue a la vista)
   const [pesando, setPesando] = useState(null)
 
@@ -383,7 +393,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     const onKey = (e) => {
       if (e.key !== "F8") return
       e.preventDefault()
-      if (presModal || pesando || cajaModal || preciosModal || libreAbierto != null || verPaquetes) return
+      if (presModal || pesando || cajaModal || preciosModal || libreAbierto != null || verPaquetes || editarSku) return
       if (document.querySelector(".modal-backdrop, .select-menu")) return
       ponerActualEnEspera()
     }
@@ -1067,8 +1077,10 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
           onClose={() => { setPresModal(null); setTimeout(() => searchRef.current?.focus(), 0) }}
           onAgregarPieza={editaPrecios ? (datos) => crearPieza(presModal, datos) : undefined}
           onPesar={() => { setPesando(presModal); setPresModal(null) }}
+          onEditar={() => { setEditarSku(presModal.sku); setPresModal(null) }}
         />
       )}
+      <EditarProductoRapido sku={editarSku} user={user} sucursal={suc} addToast={addToast} onCerrar={cerrarEditor} />
       {cajaModal && (
         <AbrirCajaModal
           producto={cajaModal.producto}
@@ -1289,7 +1301,14 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                       </div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", alignItems: "flex-end", gap: 6 }}>
-                      <button className="remove" onClick={() => setQty(it.key, 0)}><Icon name="x" size={12} /></button>
+                      <span style={{ display: "flex", gap: 4 }}>
+                        {it.tipo !== "libre" && (
+                          <button type="button" className="remove cart-editar" onClick={() => setEditarSku(it.sku)} title="Editar producto · la nota no se pierde" aria-label={`Editar ${it.name}`}>
+                            <Icon name="edit" size={12} />
+                          </button>
+                        )}
+                        <button className="remove" onClick={() => setQty(it.key, 0)}><Icon name="x" size={12} /></button>
+                      </span>
                       <span className="line-total">{fmtMoney(it.precio * it.qty)}</span>
                     </div>
                   </div>
