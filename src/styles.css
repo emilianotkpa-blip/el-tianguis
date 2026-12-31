@@ -5851,3 +5851,91 @@ button.tb-fila:hover, .tb-fila-pc:hover { background: var(--bg-sunken); border-c
   .ne-lista { animation: none; }
   .ne-flecha, .ne-fila { transition: none; }
 }
+
+/* ── Sueldos ── */
+.su-kpi { text-align: left; font: inherit; color: inherit; cursor: pointer; border: 1px solid var(--border); }
+.su-kpi:focus-visible { outline: 2px solid var(--gold-500); outline-offset: 2px; }
+.su-tabs { overflow-x: auto; }
+.su-tabs .tab { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+.su-sub { font-size: 11.5px; margin-top: 2px; }
+.su-mas { color: var(--ok); }
+.su-menos { color: var(--err); }
+.su-vacio { text-align: center; padding: 32px 16px !important; color: var(--text-muted); font-size: var(--fs-sm); }
+.su-vacio .btn { margin-left: 8px; }
+tr.su-baja td { opacity: .55; }
+tr.su-pagado td { background: color-mix(in srgb, var(--ok) 4%, transparent); }
+.su-nomina-bar { flex-wrap: wrap; gap: 10px; }
+.su-periodo { display: inline-flex; align-items: center; gap: 4px; }
+.su-periodo-txt { font-weight: 700; font-size: var(--fs-sm); min-width: 160px; text-align: center; }
+.su-totales { font-size: 12px; margin-left: auto; }
+.su-totales strong { color: var(--text); font-family: var(--font-mono); }
+.su-check, .su-fecha { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text-muted); }
+.su-fecha input { height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--bg-elev); color: var(--text); font: inherit; }
+
+.su-pagar { display: flex; flex-direction: column; gap: 12px; }
+.su-movs { display: flex; flex-direction: column; gap: 4px; padding: 10px; border-radius: 10px; background: var(--bg-sunken); }
+.su-movs-tit { font-size: 10.5px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--text-muted); margin: 4px 0 2px; }
+.su-mov { display: flex; align-items: center; gap: 8px; padding: 5px 4px; font-size: var(--fs-sm); cursor: pointer; }
+.su-mov-txt { flex: 1; min-width: 0; }
+.su-desglose { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; font-size: var(--fs-sm); }
+.su-desglose > div { display: flex; justify-content: space-between; }
+.su-desglose .num { font-family: var(--font-mono); }
+.su-desglose-total { border-top: 1px dashed var(--border); padding-top: 6px; margin-top: 2px; font-weight: 800; font-size: var(--fs-md); }
+.su-caja { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; font-size: var(--fs-sm); }
+.su-caja small { flex-basis: 100%; }
+.su-caja .select-wrap { min-width: 130px; }
+.su-expediente { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 3px; }
+.su-exp-fila { display: flex; justify-content: space-between; gap: 8px; font-size: 12.5px; }
+.su-exp-fila .num { font-family: var(--font-mono); }
+
+.su-bitacora { display: flex; flex-direction: column; }
+.su-bit { border-bottom: 1px solid var(--border); }
+.su-bit-fila {
+  width: 100%; display: grid; grid-template-columns: 150px 150px minmax(0, 1fr) auto 14px; align-items: center; gap: 12px;
+  padding: 10px 16px; border: 0; background: transparent; color: inherit; font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer;
+}
+.su-bit-fila:disabled { cursor: default; }
+.su-bit-fila:not(:disabled):hover { background: var(--bg-sunken); }
+.su-bit-fila:focus-visible { outline: 2px solid var(--gold-500); outline-offset: -2px; }
+.su-bit-fila .badge { justify-self: start; white-space: nowrap; }
+.su-bit-hora { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.su-bit-main { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.su-bit.abierta .su-bit-main { white-space: normal; }
+.su-bit-por { font-size: 12px; color: var(--text-muted); white-space: nowrap; }
+.su-bit-detalle { margin: 0 16px 12px 178px; border-collapse: collapse; font-size: 12.5px; animation: riseIn var(--dur) var(--ease-out) backwards; }
+.su-bit-detalle th { text-align: left; font-size: 10.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); padding: 4px 14px 4px 0; }
+.su-bit-detalle td { padding: 4px 14px 4px 0; border-top: 1px solid var(--border); vertical-align: top; }
+.su-antes { color: var(--err); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--err) 50%, transparent); }
+.su-despues { color: var(--ok); font-weight: 600; }
+@media (max-width: 900px) {
+  .su-bit-fila { grid-template-columns: minmax(0, 1fr) auto; }
+  .su-bit-hora { grid-column: 1 / -1; }
+  .su-bit-por { display: none; }
+  .su-bit-detalle { margin-left: 16px; }
+  .su-totales { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) { .su-bit-detalle { animation: none; } }
+
+/* Recibo de sueldo: en pantalla dentro del modal, y solo él al imprimir */
+.print-recibo-only { display: none; }
+.rs-vista { border: 1px solid var(--border); border-radius: 10px; padding: 16px; background: #fff; color: #111; }
+.recibo-sueldo { font-family: Arial, Helvetica, sans-serif; color: #000; display: flex; flex-direction: column; gap: 10px; max-width: 150mm; margin: 0 auto; }
+.recibo-sueldo .rs-empresa { text-align: center; font-weight: 900; font-size: 16px; letter-spacing: 1px; }
+.recibo-sueldo .rs-titulo { text-align: center; font-size: 13px; font-weight: 700; }
+.recibo-sueldo .rs-anulado { text-align: center; font-weight: 900; border: 2px solid #000; padding: 4px; }
+.recibo-sueldo .rs-datos, .recibo-sueldo .rs-lineas { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; }
+.recibo-sueldo .rs-datos > div, .recibo-sueldo .rs-lineas > div { display: flex; justify-content: space-between; gap: 12px; }
+.recibo-sueldo .rs-datos span { color: #444; }
+.recibo-sueldo .rs-lineas { border-top: 1px dashed #000; border-bottom: 1px dashed #000; padding: 8px 0; }
+.recibo-sueldo .rs-total { font-weight: 900; font-size: 15px; border-top: 1px solid #000; padding-top: 4px; margin-top: 2px; }
+.recibo-sueldo .rs-notas { font-size: 12px; font-style: italic; }
+.recibo-sueldo .rs-firma { margin-top: 28px; text-align: center; font-size: 12px; }
+.recibo-sueldo .rs-linea { border-top: 1px solid #000; width: 70%; margin: 0 auto 4px; }
+.recibo-sueldo .rs-pie { font-size: 10.5px; color: #444; text-align: center; }
+.recibo-sueldo.anulado .rs-lineas { opacity: .6; }
+@media print {
+  body.print-recibo #root { display: none !important; }
+  body.print-recibo .modal-backdrop { display: none !important; }
+  body.print-recibo .print-recibo-only { display: block !important; padding: 6mm 4mm; }
+  html:has(body.print-recibo), body.print-recibo { background: #fff !important; }
+}

@@ -3859,6 +3859,338 @@ app.get("/api/efectivo/bitacora", exigeNivel("cajero"), async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+// ── Sueldos: fichas, bonos/descuentos/adelantos, pagos y bitácora ─────────
+// Solo dirección. Nada se borra: un empleado se da de baja, un movimiento o
+// un pago se anulan con motivo, y todo lo que se hace queda en la bitácora con
+// quién, cuándo y cómo estaba antes y después.
+//   Sueldos:            una ficha por persona (sueldo por periodo, cada cuánto).
+//   MovimientosSueldo:  bonos, descuentos y adelantos; quedan pendientes hasta
+//                       que un pago los incluye (PagoId).
+//   PagosSueldo:        lo que se le pagó a cada quien por un periodo.
+//   BitacoraSueldos:    cada alta, cambio, baja, movimiento, pago y anulación.
+Object.assign(TABLAS_CAJA, {
+  sueldos: {
+    titulo: "Sueldos", env: "NOCO_TABLE_SUELDOS",
+    columnas: [
+      ["Nombre", "SingleLineText"], ["EquipoId", "Number"], ["Puesto", "SingleLineText"], ["Sucursal", "SingleLineText"],
+      ["Periodicidad", "SingleLineText"], ["Sueldo", "Decimal"], ["MetodoPago", "SingleLineText"],
+      ["FechaIngreso", "SingleLineText"], ["Activo", "Checkbox"], ["FechaBaja", "SingleLineText"], ["MotivoBaja", "SingleLineText"],
+      ["Notas", "LongText"],
+    ],
+  },
+  movsSueldo: {
+    titulo: "MovimientosSueldo", env: "NOCO_TABLE_MOVIMIENTOS_SUELDO",
+    columnas: [
+      ["EmpleadoId", "Number"], ["Empleado", "SingleLineText"], ["Tipo", "SingleLineText"], ["Concepto", "SingleLineText"],
+      ["Monto", "Decimal"], ["Fecha", "SingleLineText"], ["PagoId", "Number"],
+      ["Anulado", "Checkbox"], ["AnuladoPor", "SingleLineText"], ["MotivoAnulado", "SingleLineText"],
+      ["Por", "SingleLineText"], ["PorEmail", "SingleLineText"],
+    ],
+  },
+  pagosSueldo: {
+    titulo: "PagosSueldo", env: "NOCO_TABLE_PAGOS_SUELDO",
+    columnas: [
+      ["Folio", "SingleLineText"], ["EmpleadoId", "Number"], ["Empleado", "SingleLineText"], ["Puesto", "SingleLineText"], ["Sucursal", "SingleLineText"],
+      ["Desde", "SingleLineText"], ["Hasta", "SingleLineText"], ["Periodicidad", "SingleLineText"],
+      ["Sueldo", "Decimal"], ["Bonos", "Decimal"], ["Descuentos", "Decimal"], ["Adelantos", "Decimal"], ["Total", "Decimal"],
+      ["Metodo", "SingleLineText"], ["Referencia", "SingleLineText"], ["FechaPago", "SingleLineText"], ["Hora", "SingleLineText"],
+      ["Detalle", "LongText"], ["Notas", "LongText"], ["GastoCajaId", "Number"], ["CajaSucursal", "SingleLineText"],
+      ["Estado", "SingleLineText"], ["AnuladoPor", "SingleLineText"], ["MotivoAnulado", "SingleLineText"],
+      ["Por", "SingleLineText"], ["PorEmail", "SingleLineText"],
+    ],
+  },
+  bitacoraSueldos: {
+    titulo: "BitacoraSueldos", env: "NOCO_TABLE_BITACORA_SUELDOS",
+    columnas: [
+      ["Momento", "SingleLineText"], ["Fecha", "SingleLineText"], ["Accion", "SingleLineText"],
+      ["EmpleadoId", "Number"], ["Empleado", "SingleLineText"], ["Resumen", "LongText"],
+      ["Antes", "LongText"], ["Despues", "LongText"], ["Por", "SingleLineText"], ["PorEmail", "SingleLineText"],
+    ],
+  },
+})
+
+const PERIODICIDADES = ["semanal", "quincenal", "mensual"]
+const TIPOS_MOV = ["bono", "descuento", "adelanto"]
+const METODOS_SUELDO = ["Efectivo", "Transferencia"]
+const esFecha = (s) => /^\d{4}-\d{2}-\d{2}$/.test(String(s ?? ""))
+const texto = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n)
+
+// Sueldos es lo más delicado del sistema: con sesión verificada solo entra
+// dirección. Con el login viejo (sin Supabase) el servidor no sabe de quién es
+// la sesión y deja pasar como en lo demás, pero la bitácora lo marca.
+const exigeDireccionSueldos = (req, res, next) => {
+  if (req.usuario) {
+    if (nivelDe(req.usuario.rol) >= NIVEL_ROL.directivo) return next()
+    return res.status(403).json({ error: "Solo dirección puede ver y mover sueldos" })
+  }
+  if (conSupabase()) return res.status(401).json({ error: "No autorizado" })
+  next()
+}
+const autorSueldos = (req) => req.usuario
+  ? { Por: req.usuario.nombre || req.usuario.email, PorEmail: req.usuario.email }
+  : { Por: `${texto(req.body?.por, 60) || "Sin nombre"} (sesión sin verificar)`, PorEmail: "" }
+
+const empleadoPublico = (e) => ({
+  id: e.Id, nombre: e.Nombre ?? "", equipoId: Number(e.EquipoId) || null, puesto: e.Puesto ?? "",
+  sucursal: e.Sucursal ?? "", periodicidad: e.Periodicidad || "semanal", sueldo: dinero(e.Sueldo),
+  metodoPago: e.MetodoPago || "Efectivo", fechaIngreso: e.FechaIngreso ?? "",
+  activo: e.Activo !== false && e.Activo !== 0, fechaBaja: e.FechaBaja ?? "", motivoBaja: e.MotivoBaja ?? "",
+  notas: e.Notas ?? "", creado: e.CreatedAt ?? null,
+})
+const movPublico = (m) => ({
+  id: m.Id, empleadoId: Number(m.EmpleadoId), empleado: m.Empleado ?? "", tipo: m.Tipo, concepto: m.Concepto ?? "",
+  monto: dinero(m.Monto), fecha: m.Fecha ?? "", pagoId: Number(m.PagoId) || null,
+  anulado: m.Anulado === true || m.Anulado === 1, anuladoPor: m.AnuladoPor ?? "", motivoAnulado: m.MotivoAnulado ?? "",
+  por: m.Por ?? "", creado: m.CreatedAt ?? null,
+})
+const pagoPublico = (p) => ({
+  id: p.Id, folio: p.Folio || `N-${String(p.Id).padStart(4, "0")}`, empleadoId: Number(p.EmpleadoId), empleado: p.Empleado ?? "",
+  puesto: p.Puesto ?? "", sucursal: p.Sucursal ?? "", desde: p.Desde ?? "", hasta: p.Hasta ?? "", periodicidad: p.Periodicidad ?? "",
+  sueldo: dinero(p.Sueldo), bonos: dinero(p.Bonos), descuentos: dinero(p.Descuentos), adelantos: dinero(p.Adelantos), total: dinero(p.Total),
+  metodo: p.Metodo ?? "", referencia: p.Referencia ?? "", fechaPago: p.FechaPago ?? "", hora: p.Hora ?? "",
+  detalle: jsonDe(p.Detalle, []), notas: p.Notas ?? "", gastoCajaId: Number(p.GastoCajaId) || null, cajaSucursal: p.CajaSucursal ?? "",
+  estado: p.Estado || "pagado", anuladoPor: p.AnuladoPor ?? "", motivoAnulado: p.MotivoAnulado ?? "",
+  por: p.Por ?? "", creado: p.CreatedAt ?? null,
+})
+const bitacoraPublica = (b) => ({
+  id: b.Id, momento: b.Momento ?? b.CreatedAt ?? "", fecha: b.Fecha ?? "", accion: b.Accion ?? "",
+  empleadoId: Number(b.EmpleadoId) || null, empleado: b.Empleado ?? "", resumen: b.Resumen ?? "",
+  antes: jsonDe(b.Antes, null), despues: jsonDe(b.Despues, null), por: b.Por ?? "", porEmail: b.PorEmail ?? "",
+})
+
+// Una línea en la bitácora. Si no se pudo escribir, la petición responde con
+// error para que se note: un cambio de sueldo sin rastro no puede pasar callado.
+async function anotarSueldos(req, { accion, empleado, resumen, antes = null, despues = null }) {
+  const id = await tablaCaja("bitacoraSueldos")
+  await nocoPost(id, {
+    Momento: new Date().toISOString(), Fecha: fechaNegocio(), Accion: accion,
+    EmpleadoId: empleado?.Id ?? empleado?.id ?? null, Empleado: empleado?.Nombre ?? empleado?.nombre ?? "",
+    Resumen: resumen, Antes: antes ? JSON.stringify(antes) : "", Despues: despues ? JSON.stringify(despues) : "",
+    ...autorSueldos(req),
+  })
+}
+
+// Solo lo que cambió, con nombres que se entienden en la bitácora
+const CAMPOS_FICHA = { nombre: "Nombre", puesto: "Puesto", sucursal: "Sucursal", periodicidad: "Cada cuándo",
+  sueldo: "Sueldo", metodoPago: "Forma de pago", fechaIngreso: "Ingreso", notas: "Notas", activo: "Activo", equipoId: "Cuenta en Equipo" }
+const diferencias = (a, b) => {
+  const antes = {}, despues = {}
+  // Solo lo que trae la ficha nueva: "activo" va por baja/reactivación
+  for (const k of Object.keys(CAMPOS_FICHA)) if (k in b && JSON.stringify(a[k] ?? "") !== JSON.stringify(b[k] ?? "")) { antes[k] = a[k]; despues[k] = b[k] }
+  return { antes, despues, campos: Object.keys(antes).map(k => CAMPOS_FICHA[k]) }
+}
+
+function fichaDesdeBody(b, previa = {}) {
+  const f = {
+    nombre: texto(b.nombre ?? previa.nombre, 80), puesto: texto(b.puesto ?? previa.puesto, 60),
+    sucursal: normalizaSucursal(b.sucursal ?? previa.sucursal) || "",
+    periodicidad: PERIODICIDADES.includes(b.periodicidad) ? b.periodicidad : (previa.periodicidad || "semanal"),
+    sueldo: b.sueldo !== undefined ? dinero(b.sueldo) : dinero(previa.sueldo),
+    metodoPago: METODOS_SUELDO.includes(b.metodoPago) ? b.metodoPago : (previa.metodoPago || "Efectivo"),
+    fechaIngreso: esFecha(b.fechaIngreso) ? b.fechaIngreso : (b.fechaIngreso === "" ? "" : (previa.fechaIngreso || "")),
+    notas: String(b.notas ?? previa.notas ?? "").trim().slice(0, 600),
+    equipoId: b.equipoId !== undefined ? (Number(b.equipoId) || null) : (previa.equipoId ?? null),
+  }
+  if (f.nombre.length < 2) throw Object.assign(new Error("Escribe el nombre del empleado"), { status: 400 })
+  if (!(f.sueldo >= 0) || f.sueldo > 200000) throw Object.assign(new Error("Revisa el sueldo: tiene que ser un monto válido"), { status: 400 })
+  return f
+}
+const filaFicha = (f) => ({
+  Nombre: f.nombre, Puesto: f.puesto, Sucursal: f.sucursal, Periodicidad: f.periodicidad, Sueldo: f.sueldo,
+  MetodoPago: f.metodoPago, FechaIngreso: f.fechaIngreso, Notas: f.notas, EquipoId: f.equipoId,
+})
+const fallaSueldos = (res, err) => res.status(err.status || 500).json({ error: err.message })
+
+app.get("/api/sueldos", exigeDireccionSueldos, async (req, res) => {
+  try {
+    const [te, tm, tp] = await Promise.all([tablaCaja("sueldos"), tablaCaja("movsSueldo"), tablaCaja("pagosSueldo")])
+    const [e, m, p] = await Promise.all([nocoGet(te, "&sort=Nombre"), nocoGet(tm, "&sort=-Id"), nocoGet(tp, "&sort=-Id")])
+    res.json({ hoy: fechaNegocio(), empleados: e.map(empleadoPublico), movimientos: m.map(movPublico), pagos: p.map(pagoPublico) })
+  } catch (err) { fallaSueldos(res, err) }
+})
+
+app.post("/api/sueldos/empleados", exigeDireccionSueldos, async (req, res) => {
+  try {
+    const f = fichaDesdeBody(req.body ?? {})
+    const id = await tablaCaja("sueldos")
+    const todas = (await nocoGet(id, "")).map(empleadoPublico)
+    if (f.equipoId && todas.some(x => x.equipoId === f.equipoId && x.activo))
+      return res.status(409).json({ error: "Esa persona ya tiene su ficha de sueldo" })
+    if (!f.equipoId && todas.some(x => x.activo && x.nombre.toLowerCase() === f.nombre.toLowerCase()))
+      return res.status(409).json({ error: `Ya hay una ficha activa a nombre de ${f.nombre}` })
+    const r = await nocoPost(id, { ...filaFicha(f), Activo: true })
+    const nuevo = { ...f, activo: true }
+    await anotarSueldos(req, { accion: "alta", empleado: { Id: r.Id, Nombre: f.nombre },
+      resumen: `Alta con sueldo ${f.periodicidad} de $${f.sueldo.toFixed(2)}`, despues: nuevo })
+    res.json({ ok: true, id: r.Id })
+  } catch (err) { fallaSueldos(res, err) }
+})
+
+app.patch("/api/sueldos/empleados/:id", exigeDireccionSueldos, async (req, res) => {
+  try {
+    const id = await tablaCaja("sueldos")
+    const [fila] = await nocoGet(id, `&where=(Id,eq,${parseInt(req.params.id, 10)})`)
+    if (!fila) return res.status(404).json({ error: "No encontré esa ficha" })
+    const previa = empleadoPublico(fila)
+    const b = req.body ?? {}
+    // Baja y reactivación van aparte: llevan motivo y fecha
+    if (b.activo === false || b.activo === true) {
+      if (b.activo === previa.activo) return res.json({ ok: true })
+      const motivo = texto(b.motivo, 140)
+      if (!b.activo && motivo.length < 3) return res.status(400).json({ error: "Escribe el motivo de la baja" })
+      await nocoPatch(id, { Id: fila.Id, Activo: b.activo, FechaBaja: b.activo ? "" : fechaNegocio(), MotivoBaja: b.activo ? "" : motivo })
+      await anotarSueldos(req, { accion: b.activo ? "reactivacion" : "baja", empleado: fila,
+        resumen: b.activo ? "Se reactivó la ficha" : `Baja: ${motivo}`,
+        antes: { activo: previa.activo }, despues: { activo: b.activo, ...(b.activo ? {} : { motivoBaja: motivo }) } })
+      return res.json({ ok: true })
+    }
+    const f = fichaDesdeBody(b, previa)
+    const d = diferencias(previa, f)
+    if (!d.campos.length) return res.json({ ok: true, sinCambios: true })
+    await nocoPatch(id, { Id: fila.Id, ...filaFicha(f) })
+    const resumen = d.antes.sueldo !== undefined
+      ? `Sueldo de $${previa.sueldo.toFixed(2)} a $${f.sueldo.toFixed(2)}${d.campos.length > 1 ? ` · también: ${d.campos.filter(c => c !== "Sueldo").join(", ")}` : ""}`
+      : `Cambió: ${d.campos.join(", ")}`
+    await anotarSueldos(req, { accion: "edicion", empleado: fila, resumen, antes: d.antes, despues: d.despues })
+    res.json({ ok: true })
+  } catch (err) { fallaSueldos(res, err) }
+})
+
+app.post("/api/sueldos/movimientos", exigeDireccionSueldos, async (req, res) => {
+  try {
+    const b = req.body ?? {}
+    const tipo = TIPOS_MOV.includes(b.tipo) ? b.tipo : null
+    const monto = dinero(b.monto)
+    const concepto = texto(b.concepto, 100)
+    const fecha = esFecha(b.fecha) ? b.fecha : fechaNegocio()
+    if (!tipo) return res.status(400).json({ error: "Elige si es bono, descuento o adelanto" })
+    if (!(monto > 0) || monto > 200000) return res.status(400).json({ error: "El monto tiene que ser mayor a 0" })
+    if (concepto.length < 2) return res.status(400).json({ error: "Escribe el concepto (p. ej. «falta del lunes», «bono de ventas»)" })
+    const te = await tablaCaja("sueldos")
+    const [emp] = await nocoGet(te, `&where=(Id,eq,${parseInt(b.empleadoId, 10)})`)
+    if (!emp) return res.status(404).json({ error: "No encontré a ese empleado" })
+    if (emp.Activo === false || emp.Activo === 0) return res.status(400).json({ error: "Ese empleado está dado de baja" })
+    const tm = await tablaCaja("movsSueldo")
+    const r = await nocoPost(tm, { EmpleadoId: emp.Id, Empleado: emp.Nombre, Tipo: tipo, Concepto: concepto, Monto: monto,
+      Fecha: fecha, PagoId: 0, Anulado: false, ...autorSueldos(req) })
+    await anotarSueldos(req, { accion: "movimiento", empleado: emp,
+      resumen: `${tipo[0].toUpperCase() + tipo.slice(1)} de $${monto.toFixed(2)}: ${concepto}`,
+      despues: { id: r.Id, tipo, monto, concepto, fecha } })
+    res.json({ ok: true, id: r.Id })
+  } catch (err) { fallaSueldos(res, err) }
+})
+
+app.patch("/api/sueldos/movimientos/:id/anular", exigeDireccionSueldos, async (req, res) => {
+  try {
+    const motivo = texto(req.body?.motivo, 140)
+    if (motivo.length < 3) return res.status(400).json({ error: "Escribe por qué se anula" })
+    const tm = await tablaCaja("movsSueldo")
+    const [m] = await nocoGet(tm, `&where=(Id,eq,${parseInt(req.params.id, 10)})`)
+    if (!m) return res.status(404).json({ error: "No encontré ese movimiento" })
+    const mv = movPublico(m)
+    if (mv.anulado) return res.json({ ok: true })
+    if (mv.pagoId) return res.status(400).json({ error: "Ya entró en un pago: anula primero ese pago" })
+    await nocoPatch(tm, { Id: m.Id, Anulado: true, AnuladoPor: autorSueldos(req).Por, MotivoAnulado: motivo })
+    await anotarSueldos(req, { accion: "movimiento_anulado", empleado: { Id: mv.empleadoId, Nombre: mv.empleado },
+      resumen: `Anulado ${mv.tipo} de $${mv.monto.toFixed(2)} (${mv.concepto}): ${motivo}`, antes: mv, despues: { anulado: true, motivo } })
+    res.json({ ok: true })
+  } catch (err) { fallaSueldos(res, err) }
+})
+
+// El pago lo calcula el servidor con los movimientos que la pantalla mostró:
+// si alguno ya no está pendiente (otro lo pagó o lo anuló), no se paga a ciegas.
+app.post("/api/sueldos/pagos", exigeDireccionSueldos, async (req, res) => {
+  try {
+    const b = req.body ?? {}
+    if (!esFecha(b.desde) || !esFecha(b.hasta) || b.desde > b.hasta) return res.status(400).json({ error: "Revisa el periodo" })
+    const metodo = METODOS_SUELDO.includes(b.metodo) ? b.metodo : "Efectivo"
+    const sueldo = dinero(b.sueldo)
+    if (!(sueldo >= 0) || sueldo > 200000) return res.status(400).json({ error: "Revisa el sueldo del periodo" })
+    const [te, tm, tp] = await Promise.all([tablaCaja("sueldos"), tablaCaja("movsSueldo"), tablaCaja("pagosSueldo")])
+    const [emp] = await nocoGet(te, `&where=(Id,eq,${parseInt(b.empleadoId, 10)})`)
+    if (!emp) return res.status(404).json({ error: "No encontré a ese empleado" })
+    const e = empleadoPublico(emp)
+    const pagos = (await nocoGet(tp, `&where=(EmpleadoId,eq,${emp.Id})`)).map(pagoPublico)
+    const choca = pagos.find(p => p.estado !== "anulado" && p.desde <= b.hasta && p.hasta >= b.desde)
+    if (choca) return res.status(409).json({ error: `Ya se le pagó ese periodo (${choca.folio}, del ${choca.desde} al ${choca.hasta})` })
+    const pedidos = new Set((Array.isArray(b.movimientoIds) ? b.movimientoIds : []).map(Number))
+    const movs = (await nocoGet(tm, `&where=(EmpleadoId,eq,${emp.Id})`)).map(movPublico).filter(m => pedidos.has(m.id))
+    if (movs.length !== pedidos.size || movs.some(m => m.anulado || m.pagoId))
+      return res.status(409).json({ error: "Los bonos o descuentos cambiaron mientras tanto. Actualiza y vuelve a revisar el pago." })
+    const suma = (t) => dinero(movs.filter(m => m.tipo === t).reduce((s, m) => s + m.monto, 0))
+    const bonos = suma("bono"), descuentos = suma("descuento"), adelantos = suma("adelanto")
+    const total = dinero(sueldo + bonos - descuentos - adelantos)
+    if (total < 0) return res.status(400).json({ error: `Los descuentos y adelantos ($${(descuentos + adelantos).toFixed(2)}) pasan lo que se paga. Quita alguno para el siguiente periodo.` })
+    // Si sale del efectivo de una caja, queda como gasto de esa caja y el corte lo descuenta
+    const cajaSuc = metodo === "Efectivo" ? normalizaSucursal(b.cajaSucursal) : ""
+    const autor = autorSueldos(req)
+    const r = await nocoPost(tp, {
+      EmpleadoId: emp.Id, Empleado: e.nombre, Puesto: e.puesto, Sucursal: e.sucursal,
+      Desde: b.desde, Hasta: b.hasta, Periodicidad: e.periodicidad,
+      Sueldo: sueldo, Bonos: bonos, Descuentos: descuentos, Adelantos: adelantos, Total: total,
+      Metodo: metodo, Referencia: texto(b.referencia, 60), FechaPago: fechaNegocio(), Hora: horaNegocio(),
+      Detalle: JSON.stringify(movs.map(m => ({ id: m.id, tipo: m.tipo, concepto: m.concepto, monto: m.monto, fecha: m.fecha }))),
+      Notas: String(b.notas ?? "").trim().slice(0, 400), Estado: "pagado", ...autor,
+    })
+    const folio = `N-${String(r.Id).padStart(4, "0")}`
+    let gastoId = null
+    if (cajaSuc && total > 0) {
+      const tg = await tablaCaja("gastos")
+      const turno = await turnoActual(cajaSuc)
+      const g = await nocoPost(tg, {
+        TurnoId: turno?.Id ?? null, Sucursal: cajaSuc, Fecha: fechaNegocio(), Hora: new Date().toISOString(),
+        Concepto: "Sueldo", Detalle: `${e.nombre} · ${folio}`, Monto: total, Por: autor.Por, PorEmail: autor.PorEmail, Anulado: false,
+      })
+      gastoId = g.Id
+    }
+    await nocoPatch(tp, { Id: r.Id, Folio: folio, ...(gastoId ? { GastoCajaId: gastoId, CajaSucursal: cajaSuc } : {}) })
+    for (const m of movs) await nocoPatch(tm, { Id: m.id, PagoId: r.Id })
+    await anotarSueldos(req, { accion: "pago", empleado: emp,
+      resumen: `Pago ${folio} del ${b.desde} al ${b.hasta}: $${total.toFixed(2)} en ${metodo.toLowerCase()}${gastoId ? ` (salió de la caja de ${cajaSuc})` : ""}`,
+      despues: { folio, desde: b.desde, hasta: b.hasta, sueldo, bonos, descuentos, adelantos, total, metodo, movimientos: movs.map(m => m.id), ...(gastoId ? { cajaSucursal: cajaSuc } : {}) } })
+    const [hecho] = await nocoGet(tp, `&where=(Id,eq,${r.Id})`)
+    res.json({ ok: true, pago: pagoPublico(hecho ?? { Id: r.Id, Folio: folio }) })
+  } catch (err) { fallaSueldos(res, err) }
+})
+
+app.patch("/api/sueldos/pagos/:id/anular", exigeDireccionSueldos, async (req, res) => {
+  try {
+    const motivo = texto(req.body?.motivo, 140)
+    if (motivo.length < 3) return res.status(400).json({ error: "Escribe por qué se anula el pago" })
+    const [tp, tm] = await Promise.all([tablaCaja("pagosSueldo"), tablaCaja("movsSueldo")])
+    const [fila] = await nocoGet(tp, `&where=(Id,eq,${parseInt(req.params.id, 10)})`)
+    if (!fila) return res.status(404).json({ error: "No encontré ese pago" })
+    const p = pagoPublico(fila)
+    if (p.estado === "anulado") return res.json({ ok: true })
+    const autor = autorSueldos(req)
+    await nocoPatch(tp, { Id: fila.Id, Estado: "anulado", AnuladoPor: autor.Por, MotivoAnulado: motivo })
+    // Lo que entró en este pago vuelve a quedar pendiente para el siguiente
+    const movs = (await nocoGet(tm, `&where=(EmpleadoId,eq,${p.empleadoId})`)).filter(m => Number(m.PagoId) === fila.Id)
+    for (const m of movs) await nocoPatch(tm, { Id: m.Id, PagoId: 0 })
+    if (p.gastoCajaId) {
+      const tg = await tablaCaja("gastos")
+      await nocoPatch(tg, { Id: p.gastoCajaId, Anulado: true, AnuladoPor: autor.Por })
+    }
+    await anotarSueldos(req, { accion: "pago_anulado", empleado: { Id: p.empleadoId, Nombre: p.empleado },
+      resumen: `Anulado ${p.folio} ($${p.total.toFixed(2)}): ${motivo}${movs.length ? ` · ${movs.length} movimiento(s) vuelven a pendientes` : ""}${p.gastoCajaId ? ` · se anuló el gasto en la caja de ${p.cajaSucursal}` : ""}`,
+      antes: { estado: p.estado, total: p.total }, despues: { estado: "anulado", motivo } })
+    res.json({ ok: true })
+  } catch (err) { fallaSueldos(res, err) }
+})
+
+app.get("/api/sueldos/bitacora", exigeDireccionSueldos, async (req, res) => {
+  try {
+    const id = await tablaCaja("bitacoraSueldos")
+    const { desde, hasta, empleadoId, accion } = req.query
+    let filas = (await nocoGet(id, "&sort=-Id")).map(bitacoraPublica)
+    if (esFecha(desde)) filas = filas.filter(b => b.fecha >= desde)
+    if (esFecha(hasta)) filas = filas.filter(b => b.fecha <= hasta)
+    if (empleadoId) filas = filas.filter(b => String(b.empleadoId) === String(empleadoId))
+    if (accion) filas = filas.filter(b => b.accion === accion)
+    res.json(filas)
+  } catch (err) { fallaSueldos(res, err) }
+})
+
 // Imprimir folio ESC/POS
 app.post("/api/print/folio", async (req, res) => {
   const { folio, printerName: bodyPrinter } = req.body

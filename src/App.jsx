@@ -18,6 +18,7 @@ import ReglasPage from "./pages/Reglas"
 import ProveedoresPage from "./pages/Proveedores"
 import DepositosPage from "./pages/Depositos"
 import EquipoPage from "./pages/Equipo"
+import SueldosPage from "./pages/Sueldos"
 import PerfilPage from "./pages/Perfil"
 import { ComparadorProvider, ComparadorFlotante } from "./components/Comparador"
 import CajaPage from "./pages/Caja"
@@ -253,6 +254,8 @@ const NAV = [
   { id: "depositos",         label: "Depósitos",        icon: "money",    rolMin: "gerente" },
   { section: "Administración" },
   { id: "equipo",            label: "Equipo",           icon: "users",    rolMin: "directivo" },
+  // Lo que gana cada quien: solo dirección
+  { id: "sueldos",           label: "Sueldos",          icon: "money",    rolMin: "directivo" },
   // Ingresos, costos y margen del negocio: solo dirección
   { section: "Reportes" },
   { id: "utilidades",        label: "Utilidades",       icon: "chart",    rolMin: "directivo" },
@@ -276,6 +279,7 @@ const PAGE_INFO = {
   proveedores:       { title: "Proveedores",       parent: "Compras" },
   depositos:         { title: "Depósitos",         parent: "Compras" },
   equipo:            { title: "Equipo",            parent: "Administración" },
+  sueldos:           { title: "Sueldos",           parent: "Administración" },
   caja:              { title: "Caja",              parent: "Operación" },
   utilidades:        { title: "Utilidades",       parent: "Reportes" },
   ia:                { title: "Tianguis IA",      parent: "Inteligencia" },
@@ -475,6 +479,9 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
                                    : <SinPermiso />
       case "equipo":             return puedeVer(user, "directivo")
                                    ? <EquipoPage addToast={addToast} />
+                                   : <SinPermiso />
+      case "sueldos":            return puedeVer(user, "directivo")
+                                   ? <SueldosPage addToast={addToast} user={user} />
                                    : <SinPermiso />
       case "perfil":             return <PerfilPage addToast={addToast} user={user} />
       case "clientes":           return <ClientesPage addToast={addToast} />

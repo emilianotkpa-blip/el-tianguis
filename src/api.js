@@ -199,3 +199,13 @@ export const guardarCorte    = (b) => apiFetch("/api/efectivo/corte", patch(b))
 export const cancelarCorte   = (b) => apiFetch("/api/efectivo/corte/cancelar", json(b))
 export const finalizarCorte  = (b) => apiFetch("/api/efectivo/corte/finalizar", json(b))
 export const getBitacoraCaja = (sucursal, fecha) => apiFetch(`/api/efectivo/bitacora?sucursal=${encodeURIComponent(sucursal ?? "todas")}${fecha ? `&fecha=${fecha}` : ""}`)
+
+// ── Sueldos (solo dirección) ─────────────────────────
+export const getSueldos          = ()          => apiFetch("/api/sueldos")
+export const postEmpleadoSueldo  = (b)         => apiFetch("/api/sueldos/empleados", json(b))
+export const patchEmpleadoSueldo = (id, b)     => apiFetch(`/api/sueldos/empleados/${id}`, patch(b))
+export const postMovSueldo       = (b)         => apiFetch("/api/sueldos/movimientos", json(b))
+export const anularMovSueldo     = (id, b)     => apiFetch(`/api/sueldos/movimientos/${id}/anular`, patch(b))
+export const postPagoSueldo      = (b)         => apiFetch("/api/sueldos/pagos", json(b))
+export const anularPagoSueldo    = (id, b)     => apiFetch(`/api/sueldos/pagos/${id}/anular`, patch(b))
+export const getBitacoraSueldos  = (q = {})    => apiFetch("/api/sueldos/bitacora?" + new URLSearchParams(Object.entries(q).filter(([, v]) => v)))
