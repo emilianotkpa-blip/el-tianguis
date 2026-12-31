@@ -10,6 +10,7 @@ import { useComparador, MAX_COMPARAR } from "../components/Comparador"
 import Select from "../components/Select"
 import CountUp from "../components/CountUp"
 import AjusteStock from "../components/AjusteStock"
+import RecepcionFoto from "../components/RecepcionFoto"
 import PastillaMantener from "../components/PastillaMantener"
 import { coincide } from "../buscar"
 
@@ -282,6 +283,8 @@ const avisosDe = (s) => {
 }
 
 export default function InventariosPage({ addToast, sucursalActiva, user }) {
+  const [fotoAbierta, setFotoAbierta] = useState(false)   // recepción con foto de la nota
+  const recargarAlCerrar = useRef(false)                  // recargar con el modal abierto lo desmonta
   const initSuc = sucursalActiva ?? "centro"
   const initSucShort = SUCURSALES.find(s => s.id === initSuc)?.short ?? "Centro"
 
@@ -379,8 +382,11 @@ export default function InventariosPage({ addToast, sucursalActiva, user }) {
           <button className="btn btn-default btn-sm" onClick={() => exportCSV(productos.map((p) => ({ CodigoBarras: p.codigoBarras || p.sku, SKU: p.sku, Nombre: p.name, Tipo: p.tipo, Centro: p.stock.centro, Repostero: p.stock.repostero, Bodega: p.stock.bodega, Total: (p.stock.centro + p.stock.repostero + p.stock.bodega), Minimo: p.min })), "inventario.csv")}>
             <Icon name="download" size={13} /> Exportar CSV
           </button>
-          <button className="btn btn-wine btn-sm" onClick={() => setRecepcionOpen(true)}>
+          <button className="btn btn-default btn-sm" onClick={() => setRecepcionOpen(true)}>
             <Icon name="upload" size={13} /> Recepción de mercancía
+          </button>
+          <button className="btn btn-wine btn-sm" onClick={() => setFotoAbierta(true)} title="Toma foto a la nota del proveedor y el sistema la captura">
+            <Icon name="camera" size={13} /> Recibir con foto
           </button>
         </div>
       </div>
@@ -593,6 +599,7 @@ export default function InventariosPage({ addToast, sucursalActiva, user }) {
           onDone={() => { setRecepcionOpen(false); cargar() }}
         />
       )}
+      <RecepcionFoto open={fotoAbierta} onClose={() => { setFotoAbierta(false); if (recargarAlCerrar.current) { recargarAlCerrar.current = false; cargar() } }} addToast={addToast} sucursal="bodega" onListo={() => { recargarAlCerrar.current = true }} />
     </div>
   )
 }

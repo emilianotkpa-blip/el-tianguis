@@ -15,7 +15,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url))
 const app = express()
 // Las fotos de producto llegan en base64 y rebasan los 100 KB por defecto:
 // esa ruta trae su propio parser con más margen, el resto sigue igual.
-const RUTA_IMAGEN = /^\/api\/catalogo\/\d+\/imagen$/
+const RUTA_IMAGEN = /^\/api\/catalogo\/\d+\/imagen$|^\/api\/recepciones\/leer$/
 app.use((req, res, next) => RUTA_IMAGEN.test(req.path) ? next() : express.json()(req, res, next))
 app.use(express.static(join(__dirname, "../dist"), {
   setHeaders(res, filePath) {
@@ -4582,6 +4582,259 @@ app.patch("/api/cotizaciones/:id", exigeNivel("vendedor"), async (req, res) => {
     await nocoPatch(id, cambio)
     const [hecho] = await nocoGet(id, `&where=(Id,eq,${c.Id})`)
     res.json({ ok: true, cotizacion: cotPublica(hecho) })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── Favoritos de Venta rápida (por sucursal, iguales en todas las compus) ──
+Object.assign(TABLAS_CAJA, {
+  favoritos: {
+    titulo: "FavoritosVenta", env: "NOCO_TABLE_FAVORITOS",
+    columnas: [["Sucursal", "SingleLineText"], ["Skus", "LongText"], ["Por", "SingleLineText"], ["Fecha", "SingleLineText"]],
+  },
+  recepciones: {
+    titulo: "Recepciones", env: "NOCO_TABLE_RECEPCIONES",
+    columnas: [
+      ["Folio", "SingleLineText"], ["Fecha", "SingleLineText"], ["Hora", "SingleLineText"], ["Sucursal", "SingleLineText"],
+      ["Proveedor", "SingleLineText"], ["NotaProveedor", "SingleLineText"], ["Items", "LongText"], ["Total", "Decimal"],
+      ["Renglones", "Number"], ["Origen", "SingleLineText"], ["Por", "SingleLineText"], ["PorEmail", "SingleLineText"],
+    ],
+  },
+})
+
+const skuLimpio = (v) => String(v ?? "").replace(/\D/g, "").padStart(4, "0").slice(-6)
+
+app.get("/api/favoritos", async (req, res) => {
+  const suc = normalizaSucursal(req.query.sucursal) || "centro"
+  try {
+    const id = await tablaCaja("favoritos")
+    const [fila] = await nocoGet(id, `&where=(Sucursal,eq,${suc})`)
+    res.json({ sucursal: suc, skus: jsonDe(fila?.Skus, []) })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.put("/api/favoritos", exigeNivel("vendedor"), async (req, res) => {
+  const suc = normalizaSucursal(req.body?.sucursal)
+  if (!suc) return res.status(400).json({ error: "¿De qué sucursal son los favoritos?" })
+  const skus = [...new Set((Array.isArray(req.body?.skus) ? req.body.skus : []).filter(v => /\d/.test(String(v ?? "")) && Number(String(v).replace(/\D/g, "")) > 0).map(skuLimpio))].slice(0, 60)
+  try {
+    const id = await tablaCaja("favoritos")
+    const [fila] = await nocoGet(id, `&where=(Sucursal,eq,${suc})`)
+    const datos = { Sucursal: suc, Skus: JSON.stringify(skus), Por: quienEsCaja(req).nombre, Fecha: `${fechaNegocio()} ${horaNegocio()}` }
+    if (fila) await nocoPatch(id, { Id: fila.Id, ...datos })
+    else await nocoPost(id, datos)
+    res.json({ ok: true, skus })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── Recepción de mercancía con foto ─────────────────────
+// 1) /leer: la IA lee la foto de la nota del proveedor y devuelve renglones
+//    (cantidad, descripción, empaque, precio). Si la foto no se entiende, lo
+//    dice para pedir otra. Aquí mismo se buscan los productos del catálogo que
+//    más se parecen a cada renglón.
+// 2) /api/recepciones: con lo que se confirmó, suma al inventario, deja el
+//    movimiento "Entrada" (historial), guarda el costo y crea los nuevos.
+
+const PROMPT_RECEPCION = `Lees fotos de notas o facturas de proveedores de una tienda de desechables en Yucatán (vasos, tapas, bolsas, contenedores, etc.).
+Devuelve SOLO un JSON con esta forma:
+{"legible": true|false, "motivo": "si no es legible, por qué y qué hacer (ej. 'la foto está borrosa: tómala de frente y con luz')",
+ "proveedor": "", "folio": "", "fecha": "", "total": número|null,
+ "renglones": [{"cantidad": número, "descripcion": "tal cual viene", "precioUnitario": número|null, "importe": número|null,
+   "enKilos": true|false, "empaque": "caja|bulto|paquete|plancha|rollo|pieza|kg",
+   "paquetesPorEmpaque": número|null, "piezasPorPaquete": número|null, "piezasPorEmpaque": número|null, "kgPorEmpaque": número|null,
+   "nombreLimpio": ""}]}
+Reglas:
+- Ignora la columna de clave del proveedor.
+- "20/50 PZAS" = caja de 20 paquetes de 50 piezas → paquetesPorEmpaque 20, piezasPorPaquete 50, piezasPorEmpaque 1000.
+- "C/250" o "C/250 PZAS" = caja de 250 piezas → piezasPorEmpaque 250. "C/5 KG" = paquete de 5 kg → kgPorEmpaque 5, enKilos true.
+- Las bolsas (camiseta, rollo, natural, kileada, polipapel, poliseda) se venden por kilo: la cantidad son kilos → enKilos true, empaque "kg".
+- nombreLimpio: el nombre del producto con la nomenclatura del proveedor pero limpio: Tipo + número o medida + línea + marca, en tipo título, SIN el empaque (sin 20/50, C/250, PZAS). Ej: "VASO N° 12 EU 20/50 PZAS REYMA" → "Vaso #12 EU Reyma"; "BOLSA CAMISETA POLIPAPEL #1 (25 X 40) RE" → "Bolsa Camiseta Polipapel #1 (25x40) Reyma"; "CONTENEDOR 7X7 LISO S/C C/200PZ REYMA" → "Contenedor 7x7 Liso S/C Reyma".
+- Si un renglón aparece tachado o marcado como devuelto, no lo incluyas.
+- legible = false si no se alcanzan a leer cantidades o descripciones de varios renglones, si la foto está cortada o no es una nota.
+- No inventes renglones: solo lo que se ve.`
+
+// Palabras que describen el empaque, no el producto
+const RUIDO_RECEPCION = new Set(["pzas", "pza", "pzs", "pz", "piezas", "pieza", "c", "kg", "de", "del", "la", "el", "para", "p", "con", "s", "re", "rey", "reym", "n", "no", "paq", "paquete", "caja", "bulto", "y"])
+const tokensRecepcion = (s) => String(s ?? "")
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+  .replace(/n°|nº|#/g, " ")
+  .replace(/(\d+)\s*x\s*(\d+)/g, "$1x$2")          // 25 x 40 → 25x40
+  .replace(/\b\d+\/\d+\s*(pzas?|pzs?|piezas)\b/g, " ")  // 20/50 pzas
+  .replace(/\bc\/\s*\d+\s*(pzas?|pzs?|kg)?\b/g, " ")   // c/250, c/5 kg
+  .replace(/[^a-z0-9\/]+/g, " ")
+  .replace(/\bdivision\b/g, "div")
+  .split(" ").filter(t => t && !RUIDO_RECEPCION.has(t))
+
+const TIPOS_RECEPCION = new Set(["vaso", "vasos", "tapa", "tapas", "contenedor", "contenedores", "bisagra", "bolsa", "bolsas", "lamina", "charola", "charolas", "plato", "platos", "popote", "popotes", "cuchara", "cucharas", "tenedor", "tenedores", "servilleta", "servilletas", "envase", "envases", "taza", "copa", "copas", "domo", "film", "papel", "aluminio", "rollo"])
+const SINONIMOS_TIPO = { vasos: "vaso", tapas: "tapa", contenedores: "contenedor", bisagra: "contenedor", envase: "contenedor", envases: "contenedor", bolsas: "bolsa", charolas: "charola", platos: "plato", popotes: "popote", cucharas: "cuchara", tenedores: "tenedor", servilletas: "servilleta", copas: "copa" }
+const mismoTipo = (t) => SINONIMOS_TIPO[t] || t
+const EXCLUYENTES_RECEPCION = [
+  new Set(["polipapel", "poliseda", "natural"]),
+  new Set(["termico", "plastico", "bicolor", "cristal", "unicel", "carton"]),
+  new Set(["reyma", "jaguar", "jagua", "inix", "convermex", "polpusa", "dart", "primo", "anguiplast", "deiman", "darnel"]),
+  new Set(["liso", "div"]),
+]
+
+function candidatosRecepcion(descripcion, prods) {
+  const q = tokensRecepcion(descripcion)
+  if (!q.length) return []
+  const medidas = q.filter(t => /\d/.test(t))     // 12, 25x40, 4ch/6: tienen que coincidir
+  return prods.map(p => {
+    const nt = new Set(tokensRecepcion(p.Descripcion))
+    const nombre = [...nt].join(" ")
+    let pts = 0
+    for (const t of q) if (nt.has(t)) pts += /\d/.test(t) ? 2 : 1
+    else if (t.length > 3 && nombre.includes(t.slice(0, 4))) pts += 0.5   // reyma / reym
+    const faltan = medidas.filter(m => !nt.has(m)).length
+    const max = q.reduce((s, t) => s + (/\d/.test(t) ? 2 : 1), 0)
+    let score = Math.max(0, (pts - faltan * 1.5) / max)
+    // El tipo de producto manda: una tapa no es un vaso aunque diga "vaso"
+    const tipoQ = q.find(t => TIPOS_RECEPCION.has(t)), tipoP = [...nt].find(t => TIPOS_RECEPCION.has(t))
+    if (tipoQ && tipoP && mismoTipo(tipoQ) !== mismoTipo(tipoP)) score *= 0.35
+    // Líneas y marcas que se excluyen: polipapel ≠ poliseda, Reyma ≠ Jaguar
+    for (const grupo of EXCLUYENTES_RECEPCION) {
+      const a = q.filter(t => grupo.has(t)), b = [...nt].filter(t => grupo.has(t))
+      if (a.length && b.length && !a.some(t => b.includes(t))) score *= 0.5
+    }
+    return { p, score }
+  }).filter(x => x.score >= 0.35).sort((a, b) => b.score - a.score).slice(0, 5)
+}
+
+app.post("/api/recepciones/leer", exigeNivel("vendedor"), express.json({ limit: "8mb" }), async (req, res) => {
+  const m = /^data:(image\/[a-z]+);base64,(.+)$/.exec(req.body?.dataUrl ?? "")
+  if (!m) return res.status(400).json({ error: "Manda una foto de la nota" })
+  const ia = clienteIA()
+  if (!ia) return res.status(503).json({ error: "Falta configurar OPENAI_API_KEY en el servidor" })
+  try {
+    const r = await ia.chat.completions.create({
+      model: process.env.IA_MODELO_VISION || process.env.IA_MODELO || "gpt-4.1-mini",
+      max_tokens: 4000,
+      response_format: { type: "json_object" },
+      messages: [
+        { role: "system", content: PROMPT_RECEPCION },
+        { role: "user", content: [
+          { type: "text", text: "Lee esta nota de mercancía recibida." },
+          { type: "image_url", image_url: { url: req.body.dataUrl, detail: "high" } },
+        ] },
+      ],
+    })
+    let leido
+    try { leido = JSON.parse(r.choices[0]?.message?.content || "{}") } catch { leido = {} }
+    const renglones = (Array.isArray(leido.renglones) ? leido.renglones : [])
+      .filter(x => Number(x?.cantidad) > 0 && texto(x?.descripcion, 200).length > 2)
+    if (!leido.legible || !renglones.length) {
+      return res.status(422).json({ error: texto(leido.motivo, 300) || "No se alcanzó a leer la nota. Toma otra foto: de frente, con buena luz y que se vea la hoja completa." })
+    }
+    const [prods, stocks] = await Promise.all([nocoGet(T.productos).then(soloActivos), nocoGet(T.stock)])
+    const stockDe = Object.fromEntries(stocks.map(s => [s.Producto_Codigo, s]))
+    const ficha = (p) => {
+      let pres = []; try { pres = JSON.parse(p.Presentaciones || "[]") } catch {}
+      const s = stockDe[p.Codigo] ?? {}
+      return {
+        sku: String(p.Codigo).padStart(4, "0"), name: p.Descripcion ?? "", tipo: p.Tipo ?? "", marca: p.Marca ?? "",
+        unidadBase: p[COL_UNIDAD_BASE] || "", imagen: urlImagen(p), costo: p.Costo ?? 0,
+        presentaciones: pres.filter(x => x.activo !== false).map(x => ({ label: x.label, factor: x.factor, nivel: x.nivel, precio: x.precio })),
+        stock: { centro: s.Centro ?? 0, repostero: s.Repostero ?? 0, bodega: s.Bodega ?? 0 },
+      }
+    }
+    res.json({
+      proveedor: texto(leido.proveedor, 80), folio: texto(leido.folio, 40), fecha: texto(leido.fecha, 20), total: Number(leido.total) || null,
+      renglones: renglones.map(x => ({
+        cantidad: Number(x.cantidad), descripcion: texto(x.descripcion, 200),
+        precioUnitario: Number(x.precioUnitario) || null, importe: Number(x.importe) || null,
+        enKilos: !!x.enKilos, empaque: texto(x.empaque, 20),
+        paquetesPorEmpaque: Number(x.paquetesPorEmpaque) || null, piezasPorPaquete: Number(x.piezasPorPaquete) || null,
+        piezasPorEmpaque: Number(x.piezasPorEmpaque) || null, kgPorEmpaque: Number(x.kgPorEmpaque) || null,
+        nombreLimpio: texto(x.nombreLimpio, 120),
+        candidatos: candidatosRecepcion(x.descripcion, prods).map(c => ({ ...ficha(c.p), score: Math.round(c.score * 100) / 100 })),
+      })),
+    })
+  } catch (err) {
+    console.warn("Recepción con foto:", err.message)
+    res.status(500).json({ error: "No se pudo leer la foto: " + err.message })
+  }
+})
+
+app.get("/api/recepciones", exigeNivel("vendedor"), async (req, res) => {
+  try {
+    const id = await tablaCaja("recepciones")
+    res.json((await nocoGet(id)).map(r => ({ ...r, Items: jsonDe(r.Items, []) })).sort((a, b) => b.Id - a.Id))
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+const TIPO_POR_PALABRA = [[/^vaso/, "vasos"], [/^tapa/, "tapas"], [/^bolsa|^lamina/, "bolsas"], [/^contenedor/, "contenedores"],
+  [/^plato/, "platos"], [/^charola/, "charolas"], [/^domo/, "domos"], [/^bisagra/, "bisagras"], [/^cubierto|^cuchara|^tenedor/, "cubiertos"]]
+
+app.post("/api/recepciones", exigeNivel("vendedor"), exigeSucursal(), async (req, res) => {
+  const b = req.body ?? {}
+  const suc = normalizaSucursal(b.sucursal) || "bodega"
+  const campo = suc === "centro" ? "Centro" : suc === "repostero" ? "Repostero" : "Bodega"
+  const renglones = (Array.isArray(b.renglones) ? b.renglones : []).filter(r => Number(r?.entra) > 0 && (r.sku || r.nuevo?.nombre))
+  if (!renglones.length) return res.status(400).json({ error: "No hay nada que recibir" })
+  const quien = quienEsCaja(req)
+  try {
+    const idRec = await tablaCaja("recepciones")
+    const previas = await nocoGet(idRec)
+    const folio = `R-${String(previas.length + 1).padStart(4, "0")}`
+    const proveedor = texto(b.proveedor, 80), notaProv = texto(b.folio, 40)
+    let siguiente = null
+    const hechos = []
+    for (const r of renglones) {
+      const entra = Math.round(Number(r.entra))
+      const costo = Number(r.costo) > 0 ? Number(Number(r.costo).toFixed(4)) : 0
+      let codigo, nombre
+      if (r.sku) {
+        codigo = parseInt(r.sku, 10)
+        const [p] = await nocoGet(T.productos, `&where=(Codigo,eq,${codigo})`)
+        if (!p) { hechos.push({ sku: r.sku, ok: false, error: "No existe" }); continue }
+        nombre = p.Descripcion
+        if (costo) await nocoPatch(T.productos, { Id: p.Id, Costo: costo })
+        const [s] = await nocoGet(T.stock, `&where=(Producto_Codigo,eq,${codigo})`)
+        if (s) {
+          const nuevo = (s[campo] ?? 0) + entra
+          const otros = ["Centro", "Repostero", "Bodega"].filter(c => c !== campo).reduce((t, c) => t + (s[c] ?? 0), 0)
+          await nocoPatch(T.stock, { Id: s.Id, [campo]: nuevo, Total: otros + nuevo })
+        } else {
+          const st = await nocoPost(T.stock, { Descripcion: nombre, Centro: 0, Repostero: 0, Bodega: 0, [campo]: entra, Total: entra })
+          await nocoPatch(T.stock, { Id: st.Id, Producto_Codigo: codigo })
+        }
+      } else {
+        // Producto nuevo con el nombre limpio
+        if (siguiente == null) siguiente = (await nocoGet(T.productos)).reduce((m, p) => Math.max(m, parseInt(p.Codigo, 10) || 0), 0) + 1
+        codigo = siguiente++
+        nombre = texto(r.nuevo.nombre, 120)
+        const min = nombre.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+        const tipo = TIPO_POR_PALABRA.find(([re]) => re.test(min))?.[1] ?? "otro"
+        const gramo = !!r.nuevo.enKilos
+        const pres = gramo
+          ? [{ id: "detalle", label: "Al detalle", factor: null, nivel: "gramo", precio: 0, activo: true },
+             ...(Number(r.nuevo.kgPorEmpaque) > 1 ? [{ id: "paq_kg", label: `Paquete ${r.nuevo.kgPorEmpaque} kg`, factor: Number(r.nuevo.kgPorEmpaque) * 1000, nivel: "paquete", precio: 0, activo: true }]
+               : [{ id: "kilo", label: "1 kg", factor: 1000, nivel: "paquete", precio: 0, activo: true }])]
+          : [
+             ...(Number(r.nuevo.piezasPorPaquete) > 1 ? [{ id: `paq_${r.nuevo.piezasPorPaquete}`, label: `Paquete ${r.nuevo.piezasPorPaquete} pzs`, factor: Number(r.nuevo.piezasPorPaquete), nivel: "paquete", precio: 0, activo: true }] : []),
+             ...(Number(r.nuevo.piezasPorEmpaque) > 1 ? [{ id: "caja", label: `Caja ${r.nuevo.paquetesPorEmpaque && r.nuevo.piezasPorPaquete ? `${r.nuevo.paquetesPorEmpaque}/${r.nuevo.piezasPorPaquete}` : `c/${r.nuevo.piezasPorEmpaque}`}`, factor: Number(r.nuevo.piezasPorEmpaque), nivel: "caja", precio: 0, activo: true }] : []),
+            ]
+        const prod = await nocoPost(T.productos, {
+          Descripcion: nombre, Tipo: tipo, Marca: texto(r.nuevo.marca, 40), Stock_Minimo: 5, Costo: costo, Precio: 0,
+          Facturable: true, PiezasPorUnidad: 1, Presentaciones: JSON.stringify(pres.map(x => ({ descuento: false, codigoBarras: "", mayoreo: false, precioMayoreo: 0, ...x }))),
+        })
+        await nocoPatch(T.productos, { Id: prod.Id, Codigo: codigo, CodigoBarras: String(codigo).padStart(4, "0"), Proveedor: proveedor })
+        if (gramo) { await guardarUnidadBase(prod.Id, "gramo"); await guardarBascula(prod.Id, "si") }
+        const st = await nocoPost(T.stock, { Descripcion: nombre, Centro: 0, Repostero: 0, Bodega: 0, [campo]: entra, Total: entra })
+        await nocoPatch(T.stock, { Id: st.Id, Producto_Codigo: codigo })
+      }
+      await nocoPost(T.movimientos, {
+        Fecha: fechaNegocio(), Tipo: "Entrada", Producto_Codigo: codigo, Descripcion: nombre, Sucursal: campo,
+        Cantidad: entra, Observaciones: `Recepción ${folio}${notaProv ? ` · nota ${notaProv}` : ""}${proveedor ? ` · ${proveedor}` : ""}${costo ? ` · costo ${costo} c/u` : ""}`,
+      })
+      hechos.push({ ok: true, sku: String(codigo).padStart(4, "0"), nombre, entra, costo, nuevo: !r.sku, descripcion: texto(r.descripcion, 200), detalle: texto(r.detalle, 80) })
+    }
+    const total = dinero(renglones.reduce((t, r) => t + (Number(r.importe) || 0), 0))
+    await nocoPost(idRec, {
+      Folio: folio, Fecha: fechaNegocio(), Hora: horaNegocio(), Sucursal: suc, Proveedor: proveedor, NotaProveedor: notaProv,
+      Items: JSON.stringify(hechos), Total: total, Renglones: hechos.filter(h => h.ok).length, Origen: texto(b.origen, 20) || "foto",
+      Por: quien.nombre, PorEmail: quien.email,
+    })
+    res.json({ ok: true, folio, hechos })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 

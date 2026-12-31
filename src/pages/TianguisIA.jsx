@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from "react"
+import RecepcionFoto from "../components/RecepcionFoto"
 import Icon from "../components/Icon"
 import { aplicarPropuestaIA } from "../api"
 import { fmtMoney } from "../utils"
@@ -149,7 +150,8 @@ function Message({ msg, isStreaming, onPropuesta }) {
   )
 }
 
-export default function TianguisIAPage() {
+export default function TianguisIAPage({ addToast }) {
+  const [fotoAbierta, setFotoAbierta] = useState(false)   // recepción de mercancía con foto
   const [messages, setMessages] = useState([
     { role: "assistant", content: WELCOME },
   ])
@@ -321,6 +323,10 @@ export default function TianguisIAPage() {
         </div>
 
         <div className="ia-input-bar">
+          <button className="btn btn-default ia-foto" onClick={() => setFotoAbierta(true)} disabled={loading}
+            title="Recibir mercancía: toma foto a la nota del proveedor y se captura sola">
+            <Icon name="camera" size={16} />
+          </button>
           <textarea
             ref={inputRef}
             className="ia-input"
@@ -340,6 +346,8 @@ export default function TianguisIAPage() {
             <Icon name="chevronRight" size={16} />
           </button>
         </div>
+        <RecepcionFoto open={fotoAbierta} onClose={() => setFotoAbierta(false)} addToast={addToast} sucursal="bodega"
+          onListo={(r) => setMessages(m => [...m, { role: "assistant", content: `Listo: recepción **${r.folio}** cargada a Bodega con ${r.hechos.filter(h => h.ok).length} productos.${r.hechos.some(h => h.nuevo) ? " Los productos nuevos quedaron sin precio de venta: pónselo en Productos." : ""}` }])} />
       </div>
     </div>
   )

@@ -45,6 +45,8 @@ export const ATAJOS = [
       [["Enter"], "Agregar el producto / abrir el renglón"],
       [["B"], "En presentaciones: pesar en la báscula"],
       [["E"], "En presentaciones: editar el producto"],
+      [["*"], "Sobre un producto: ponerlo o quitarlo de favoritos (tablero)"],
+      [["Supr"], "Sobre un favorito: quitarlo"],
       [["G", "$"], "En la báscula: por peso o por precio"],
     ],
   },

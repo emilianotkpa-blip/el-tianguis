@@ -227,3 +227,10 @@ export const anularPrestamo     = (id, b)    => apiFetch(`/api/prestamos/${id}/a
 export const getCotizaciones   = ()       => apiFetch("/api/cotizaciones")
 export const postCotizacion    = (b)      => apiFetch("/api/cotizaciones", json(b))
 export const patchCotizacion   = (id, b)  => apiFetch(`/api/cotizaciones/${id}`, patch(b))
+
+// Favoritos de Venta rápida (por sucursal) y recepción de mercancía con foto
+export const getFavoritos   = (suc)        => apiFetch(`/api/favoritos?sucursal=${encodeURIComponent(suc)}`)
+export const putFavoritos   = (suc, skus)  => apiFetch("/api/favoritos", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sucursal: suc, skus }) })
+export const leerRecepcion  = (dataUrl)    => apiFetch("/api/recepciones/leer", json({ dataUrl }))
+export const postRecepcion  = (b)          => apiFetch("/api/recepciones", json(b))
+export const getRecepciones = ()           => apiFetch("/api/recepciones")

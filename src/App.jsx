@@ -534,7 +534,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
                                    ? <UtilidadesPage />
                                    : <SinPermiso />
       case "ia":                 return puedeVer(user, "directivo")
-                                   ? <TianguisIAPage />
+                                   ? <TianguisIAPage addToast={addToast} />
                                    : <SinPermiso />
       default:                   return <VentasPage addToast={addToast} />
     }

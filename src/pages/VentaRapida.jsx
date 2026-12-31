@@ -6,7 +6,7 @@ import PresPicker from "../components/PresPicker"
 import BasculaPanel, { sePesa } from "../components/BasculaPanel"
 import ProductoLibre from "../components/ProductoLibre"
 import NotaImpresa from "../components/NotaImpresa"
-import { llevarNota, cancelarNota } from "../api"
+import { llevarNota, cancelarNota, getFavoritos, putFavoritos } from "../api"
 import LlevarModal from "../components/LlevarModal"
 import { useReglasCliente, aplicarPreciosCliente, conPrecioRealCaja } from "../preciosCliente"
 import EtiquetaPrecio from "../components/EtiquetaPrecio"
@@ -50,6 +50,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   const [pesando, setPesando]     = useState(null)   // producto en la báscula
   const [libreAbierto, setLibreAbierto] = useState(null)   // null | nombre inicial
   const [editarSku, setEditarSku] = useState(null)          // producto abierto para editar (la nota sigue)
+  const [favs, setFavs] = useState([])                      // favoritos de la sucursal (skus)
   const [pagos, setPagos]         = useState([{ metodo: "Efectivo", monto: "" }])
   const [folioTerminal, setFolioTerminal] = useState("")
   const conIva = false   // el IVA ya no se cobra desde ventas
@@ -92,6 +93,21 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   }, [addToast])
 
   useEffect(() => { getPromos().then(setPromos).catch(() => setPromos([])) }, [])
+  // Favoritos: iguales en todas las compus de la sucursal
+  // La ref siempre trae la lista al día: los botones de la lista pueden tener un cierre viejo
+  const favsRef = useRef([])
+  const ponerFavs = (l) => { favsRef.current = l; setFavs(l) }
+  useEffect(() => { getFavoritos(suc).then(r => ponerFavs(r.skus ?? [])).catch(() => {}) }, [suc])
+  const esFav = (sku) => favs.includes(sku)
+  const toggleFav = (p) => {
+    const antes = favsRef.current
+    const quitar = antes.includes(p.sku)
+    const nuevos = quitar ? antes.filter(s => s !== p.sku) : [...antes, p.sku]
+    ponerFavs(nuevos)
+    putFavoritos(suc, nuevos)
+      .then(() => addToast({ kind: "ok", msg: quitar ? `Quitado de favoritos: ${p.name}` : `En favoritos: ${p.name}` }))
+      .catch(err => { ponerFavs(antes); addToast({ kind: "err", msg: err.message }) })
+  }
   useEffect(() => { searchRef.current?.focus() }, [cobrada])
 
   // Precios especiales del cliente de la nota (Clientes › Precios especiales)
@@ -313,7 +329,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   useRejillaTeclado({ ref: gridRef, selector: ".vr-tile", searchRef, activo: !presProducto && !pesando && !cobrada && libreAbierto == null, onPasarPagina: masProductos })
   // Tablero: ↓ desde el buscador entra a los renglones y las flechas los recorren
   const tableroRef = useRef(null)
-  useRejillaTeclado({ ref: tableroRef, selector: ".tb-panel-cuerpo button:not(:disabled)", searchRef, activo: enTablero && !search.trim() && !presProducto && !pesando && !cobrada && libreAbierto == null })
+  useRejillaTeclado({ ref: tableroRef, selector: ".vr-fav-tile, .tb-panel-cuerpo button:not(:disabled)", searchRef, activo: enTablero && !search.trim() && !presProducto && !pesando && !cobrada && libreAbierto == null })
 
   // ── Cobro ────────────────────────────────────────────
   const cobrar = async () => {
@@ -695,6 +711,37 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
 
             {enTablero && !search.trim() ? (
               <div ref={tableroRef} className="vr-tablero-teclas">
+                <section className="vr-favs">
+                  <header className="vr-favs-cab">
+                    <span><span className="vr-favs-estrella">★</span> Favoritos</span>
+                    <span className="muted">Busca un producto y toca la ☆ (o la tecla <strong>*</strong>) para fijarlo o quitarlo</span>
+                  </header>
+                  {favs.length === 0
+                    ? <div className="vr-favs-vacio">Sin favoritos todavía. Los que más se llevan (ej. Barra Moka) quedan aquí a un toque.</div>
+                    : <div className="vr-favs-grid">
+                        {favs.map(sku => productos.find(p => p.sku === sku)).filter(Boolean).map(p => {
+                          const pres = (p.presentaciones || []).filter(x => x.activo !== false)
+                          const desde = pres.find(x => x.precio > 0)?.precio ?? p.precio
+                          const agotado = (p.stock?.[suc] ?? 0) <= 0
+                          return (
+                            <div key={p.sku} className="vr-fav-wrap">
+                              <button type="button" className={"vr-fav-tile" + (agotado ? " agotado" : "")} onClick={() => elegirProducto(p)}
+                                onKeyDown={e => { if (e.key === "*" || e.key === "Delete") { e.preventDefault(); e.stopPropagation(); toggleFav(p) } }}
+                                title={`${p.name} · Enter agrega · * o Supr lo quita de favoritos`}>
+                                {p.imagen ? <img src={p.imagen} alt="" className="vr-fav-img" onError={e => { e.currentTarget.style.visibility = "hidden" }} /> : <span className="vr-fav-img vr-fav-sin"><Icon name="box" size={16} /></span>}
+                                <span className="vr-fav-txt">
+                                  <span className="vr-fav-nombre">{p.name}</span>
+                                  <span className="vr-fav-precio">{fmtMoney(desde)}{agotado ? " · sin stock" : ""}</span>
+                                </span>
+                              </button>
+                              <button type="button" tabIndex={-1} className="vr-fav-quitar" onClick={() => toggleFav(p)} title="Quitar de favoritos" aria-label={`Quitar ${p.name} de favoritos`}>
+                                <Icon name="x" size={11} />
+                              </button>
+                            </div>
+                          )
+                        })}
+                      </div>}
+                </section>
                 <TableroMostrador suc={suc} user={user} addToast={addToast} refrescar={ventas} onRetomar={retomar} />
               </div>
             ) : (
@@ -706,7 +753,9 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                   const desde = pres.find(x => x.precio > 0)?.precio ?? p.precio
                   const agotado = (p.stock?.[suc] ?? 0) <= 0
                   return (
-                    <button key={p.sku} className={"vr-tile" + (agotado ? " agotado" : "")} onClick={() => elegirProducto(p)}>
+                    <div key={p.sku} className="vr-tile-wrap">
+                    <button className={"vr-tile" + (agotado ? " agotado" : "")} onClick={() => elegirProducto(p)}
+                      onKeyDown={e => { if (e.key === "*") { e.preventDefault(); e.stopPropagation(); toggleFav(p) } }}>
                       <span className="vr-tile-sku">{p.sku}</span>
                       <span className="vr-tile-name">{p.name}</span>
                       <span className="vr-tile-precio">
@@ -714,6 +763,11 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                       </span>
                       {agotado && <span className="vr-tile-agotado">Sin stock</span>}
                     </button>
+                    <button type="button" tabIndex={-1} className={"vr-fav-estrella" + (esFav(p.sku) ? " on" : "")}
+                      onClick={() => toggleFav(p)} title={esFav(p.sku) ? "Quitar de favoritos (*)" : "Poner en favoritos (*)"} aria-label="Favorito">
+                      {esFav(p.sku) ? "★" : "☆"}
+                    </button>
+                    </div>
                   )
                 })
               }
