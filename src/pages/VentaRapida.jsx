@@ -540,6 +540,12 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     const onKey = (e) => {
       if (llevar || editarSku || document.querySelector(".modal-backdrop, .pm-overlay")) return
       const hayVentanita = presProducto || pesando || libreAbierto != null
+      // Alt + V: Normal ↔ Tablero (F7 lo toma el navegador para la navegación con cursor)
+      if (e.altKey && !e.ctrlKey && (e.key === "v" || e.key === "V" || e.code === "KeyV")) {
+        e.preventDefault()
+        if (!hayVentanita && !cobrada) setVista(enTablero ? "normal" : "tablero")
+        return
+      }
       const F = { F2: 1, F3: 1, F4: 1, F6: 1, F7: 1, F9: 1, F10: 1 }
       if (F[e.key]) {
         e.preventDefault()
@@ -625,7 +631,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
             </button>
             <button type="button" role="radio" aria-checked={enTablero} className={"unidad-op" + (enTablero ? " activa" : "")} onClick={() => setVista("tablero")}
               title="Envíos de mercancía, pedidos de clientes y últimas notas junto al cobro">
-              <Icon name="dashboard" size={13} /> Tablero
+              <Icon name="dashboard" size={13} /> Tablero <kbd className="kbd kbd-atajo">Alt+V</kbd>
             </button>
           </div>
           <button className="btn btn-ghost" onClick={onClose}>

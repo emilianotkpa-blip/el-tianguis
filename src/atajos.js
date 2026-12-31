@@ -31,7 +31,7 @@ export const ATAJOS = [
       [["F4"], "Ir a la nota para cambiar cantidades"],
       [["F10"], "Avanzar: de los productos al cobro y, en el cobro, cobrar"],
       [["F6"], "Se lo lleva · paga después"],
-      [["F7"], "Cambiar entre vista Normal y Tablero"],
+      [["Alt", "V"], "Cambiar entre vista Normal y Tablero (F7 también, si el navegador lo deja)"],
       [["F8"], "Poner la nota en espera y atender al siguiente"],
       [["F9"], "Agregar un producto sin código"],
       [["Esc"], "Regresar al buscador (sin nada en la nota: cerrar)"],
