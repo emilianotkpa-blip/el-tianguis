@@ -236,3 +236,7 @@ export const postRecepcion  = (b)          => apiFetch("/api/recepciones", json(
 export const getRecepciones = ()           => apiFetch("/api/recepciones")
 export const getHistorialMercancia = ({ desde, hasta, sucursal = "", sku = "" }) =>
   apiFetch(`/api/historial-mercancia?${new URLSearchParams({ desde, hasta, sucursal, sku })}`)
+// Pendientes del equipo (con productos que se abren directo para editarlos)
+export const getPendientesEquipo  = ()      => apiFetch("/api/pendientes-equipo")
+export const postPendienteEquipo  = (b)     => apiFetch("/api/pendientes-equipo", json(b))
+export const patchPendienteEquipo = (id, b) => apiFetch(`/api/pendientes-equipo/${id}`, patch(b))

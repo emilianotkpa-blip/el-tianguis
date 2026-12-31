@@ -6212,3 +6212,38 @@ tr.su-pagado td { background: color-mix(in srgb, var(--ok) 4%, transparent); }
   .hm-cal { position: static; }
   .hm-chips { margin-left: 0; }
 }
+
+/* ── Pendientes del equipo ─────────────────────────────── */
+.pe { max-width: 900px; }
+.pe-card { padding: 14px 16px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 10px; }
+.pe-card.hecho { opacity: .7; }
+.pe-cab { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.pe-titulo { margin: 0; font-size: var(--fs-md); font-weight: 700; color: var(--text); }
+.pe-detalle { margin: 4px 0 0; font-size: var(--fs-sm); color: var(--text-muted); white-space: pre-line; }
+.pe-avance { flex-shrink: 0; font-size: var(--fs-xs); font-weight: 700; font-family: var(--font-mono); padding: 3px 8px; border-radius: 999px; background: var(--bg-sunken); color: var(--text-muted); }
+.pe-avance.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.pe-prods { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.pe-prods li { display: flex; align-items: center; gap: 8px; }
+.pe-check { flex-shrink: 0; width: 22px; height: 22px; border-radius: 6px; border: 1.5px solid var(--border-strong); background: var(--bg-elev); color: var(--ok); display: grid; place-items: center; cursor: pointer; padding: 0; }
+.pe-prods li.listo .pe-check { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--bg-elev)); }
+.pe-check:disabled { cursor: default; }
+.pe-prod { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; text-align: left; font: inherit; font-size: var(--fs-sm); color: var(--text); background: var(--bg-sunken); border: 1px solid transparent; border-radius: var(--radius-sm); padding: 6px 10px; cursor: pointer; transition: border-color var(--dur-fast) var(--ease); }
+.pe-prod:not(:disabled):hover { border-color: var(--border-strong); }
+.pe-prod:disabled { cursor: default; color: var(--text-muted); }
+.pe-prods li.listo .pe-nombre { text-decoration: line-through; color: var(--text-muted); }
+.pe-sku { font-family: var(--font-mono); font-weight: 700; color: var(--text-muted); }
+.pe-nombre { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pe-que { flex-shrink: 0; font-size: var(--fs-xs); color: var(--warn); }
+.pe-ir { flex-shrink: 0; color: var(--text-muted); }
+.pe-pie { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pe-meta { font-size: var(--fs-xs); color: var(--text-muted); }
+.pe-acciones { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+.pe-vacio { padding: 28px; text-align: center; color: var(--text-muted); display: flex; gap: 8px; justify-content: center; align-items: center; }
+.pe-hechos { margin-top: 8px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.pe-hechos .pe-card { width: 100%; }
+.pe-nuevo textarea { resize: vertical; }
+.pe-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.pe-chip { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-xs); background: var(--bg-sunken); border-radius: 999px; padding: 3px 4px 3px 10px; }
+.pe-chip button { border: 0; background: none; color: var(--text-muted); cursor: pointer; display: grid; place-items: center; padding: 2px; }
+.pe-filtro { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding: 10px 14px; border-radius: var(--radius-md); background: color-mix(in srgb, var(--warn) 10%, var(--bg-elev)); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); font-size: var(--fs-sm); }
+.pe-filtro span { flex: 1; min-width: 0; }

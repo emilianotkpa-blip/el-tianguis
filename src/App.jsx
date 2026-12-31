@@ -14,6 +14,7 @@ import InventariosPage from "./pages/Inventarios"
 import UtilidadesPage from "./pages/Utilidades"
 import TianguisIAPage from "./pages/TianguisIA"
 import HistorialMercanciaPage from "./pages/HistorialMercancia"
+import PendientesEquipoPage from "./pages/PendientesEquipo"
 import ClientesPage from "./pages/Clientes"
 import CotizacionesPage from "./pages/Cotizaciones"
 import ReglasPage from "./pages/Reglas"
@@ -24,7 +25,7 @@ import SueldosPage from "./pages/Sueldos"
 import PerfilPage from "./pages/Perfil"
 import { ComparadorProvider, ComparadorFlotante } from "./components/Comparador"
 import CajaPage from "./pages/Caja"
-import { getStats, getAlertas, getCatalogo, getClientes, getPrinters, printFolio, getTurnoCaja, iniciarCorte } from "./api"
+import { getStats, getAlertas, getCatalogo, getClientes, getPrinters, printFolio, getTurnoCaja, iniciarCorte, getPendientesEquipo } from "./api"
 import AperturaCaja from "./components/AperturaCaja"
 import CortePanel from "./components/CortePanel"
 import { guardarRefresh } from "./huella"
@@ -242,6 +243,7 @@ function SucursalPicker({ user, onSelect, conTodas = false }) {
 const NAV = [
   { section: "Operación" },
   { id: "ventas",            label: "Ventas",           icon: "cart" },
+  { id: "pendientes",        label: "Pendientes",       icon: "check" },
   { id: "caja",              label: "Caja",             icon: "receipt",  rolMin: "cajero" },
   { id: "cotizaciones",      label: "Cotizaciones",     icon: "clipboard" },
   { id: "productos",         label: "Productos",        icon: "box" },
@@ -435,11 +437,13 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
     setInstallPrompt(null)
   }
   const searchRef = useRef(null)
+  const [pendAbiertos, setPendAbiertos] = useState(0)   // pendientes del equipo sin terminar
 
   useEffect(() => {
     // Si ya vienen del splash, no volvemos a fetchear al montar
     if (!preloadedData?.stats)   getStats().then(setStats).catch(() => {})
     if (!preloadedData?.alertas) getAlertas().then(setAlertas).catch(() => {})
+    getPendientesEquipo().then(l => setPendAbiertos(l.filter(p => p.estado === "abierto").length)).catch(() => {})
   }, [])
 
   useEffect(() => {
@@ -535,6 +539,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
       case "perfil":             return <PerfilPage addToast={addToast} user={user} />
       case "clientes":           return <ClientesPage addToast={addToast} user={user} />
       case "cotizaciones":       return <CotizacionesPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} />
+      case "pendientes":         return <PendientesEquipoPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} onCambio={setPendAbiertos} />
       case "historial-mercancia": return <HistorialMercanciaPage addToast={addToast} sucursalActiva={sucursalParaOperar(user.sucursal)} />
       case "inventarios":        return <InventariosPage addToast={addToast} sucursalActiva={sucursalParaOperar(user.sucursal)} user={user} />
       // En "todas" la caja se puede revisar, pero no cobrar: sin sucursal llega null
@@ -615,6 +620,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
             const dynBadge = item.id === "pedidos-clientes" ? stats.pedidosPendientes
                            : item.id === "inventarios"      ? stats.alertasStock
                            : item.id === "caja"             ? notasCaja
+                           : item.id === "pendientes"       ? pendAbiertos
                            : 0
             return (
               <button

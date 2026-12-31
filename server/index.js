@@ -4626,6 +4626,111 @@ app.put("/api/favoritos", exigeNivel("vendedor"), async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+// ── Pendientes del equipo ───────────────────────────────
+// Tareas que le tocan al negocio (poner precios, decir cuántas piezas trae
+// una caja…). Cada una puede llevar productos: desde la tarjeta se abre la
+// ventana de editar ese producto, y cada producto se palomea al quedar.
+Object.assign(TABLAS_CAJA, {
+  pendientes: {
+    titulo: "PendientesEquipo", env: "NOCO_TABLE_PENDIENTES_EQUIPO",
+    columnas: [
+      ["Titulo", "SingleLineText"], ["Detalle", "LongText"], ["Productos", "LongText"],
+      ["Estado", "SingleLineText"], ["Orden", "Number"],
+      ["CreadoPor", "SingleLineText"], ["Fecha", "SingleLineText"],
+      ["HechoPor", "SingleLineText"], ["HechoFecha", "SingleLineText"], ["Nota", "LongText"],
+    ],
+  },
+})
+
+// Productos: [{ sku: "0193", hecho: false, que: "piezas por caja" }]
+const limpiaProdsPendiente = (lista) => (Array.isArray(lista) ? lista : [])
+  .filter(x => /\d/.test(String(x?.sku ?? x ?? "")))
+  .map(x => typeof x === "object"
+    ? { sku: skuLimpio(x.sku), hecho: x.hecho === true, ...(x.que ? { que: String(x.que).slice(0, 120) } : {}) }
+    : { sku: skuLimpio(x), hecho: false })
+  .filter((x, i, a) => a.findIndex(y => y.sku === x.sku) === i)
+  .slice(0, 80)
+
+const pendientePublico = (f, porSku) => {
+  const productos = limpiaProdsPendiente(jsonDe(f.Productos, [])).map(x => {
+    const p = porSku.get(x.sku)
+    return { ...x, nombre: p ? String(p.Descripcion ?? "").trim() : "(ya no está en el catálogo)", existe: !!p }
+  })
+  return {
+    id: f.Id, titulo: f.Titulo ?? "", detalle: f.Detalle ?? "", productos,
+    estado: f.Estado === "hecho" ? "hecho" : "abierto", orden: Number(f.Orden) || 0,
+    creadoPor: f.CreadoPor ?? "", fecha: f.Fecha ?? "",
+    hechoPor: f.HechoPor ?? "", hechoFecha: f.HechoFecha ?? "", nota: f.Nota ?? "",
+  }
+}
+
+async function listaPendientes() {
+  const [id, prods] = await Promise.all([tablaCaja("pendientes"), nocoGet(T.productos).then(soloActivos)])
+  const porSku = new Map(prods.map(p => [skuLimpio(p.Codigo), p]))
+  const filas = await nocoGet(id)
+  return filas.map(f => pendientePublico(f, porSku))
+    .sort((a, b) => (a.estado === b.estado ? 0 : a.estado === "abierto" ? -1 : 1) || a.orden - b.orden || a.id - b.id)
+}
+
+app.get("/api/pendientes-equipo", async (req, res) => {
+  try { res.json(await listaPendientes()) }
+  catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.post("/api/pendientes-equipo", exigeNivel("gerente"), async (req, res) => {
+  const titulo = String(req.body?.titulo ?? "").trim().slice(0, 140)
+  if (!titulo) return res.status(400).json({ error: "Ponle un título al pendiente" })
+  try {
+    const id = await tablaCaja("pendientes")
+    const datos = {
+      Titulo: titulo, Detalle: String(req.body?.detalle ?? "").slice(0, 2000),
+      Productos: JSON.stringify(limpiaProdsPendiente(req.body?.productos)),
+      Estado: "abierto", Orden: Number(req.body?.orden) || 0,
+      CreadoPor: quienEsCaja(req).nombre, Fecha: `${fechaNegocio()} ${horaNegocio()}`,
+    }
+    await nocoPost(id, datos)
+    res.json({ ok: true, pendientes: await listaPendientes() })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// Palomear un producto, terminar / reabrir el pendiente o dejar una nota.
+// Cambiar título, detalle o la lista de productos es de gerencia.
+app.patch("/api/pendientes-equipo/:id", exigeNivel("vendedor"), async (req, res) => {
+  const pid = parseInt(req.params.id, 10)
+  if (!pid) return res.status(400).json({ error: "¿Cuál pendiente?" })
+  try {
+    const id = await tablaCaja("pendientes")
+    const [fila] = await nocoGet(id, `&where=(Id,eq,${pid})`)
+    if (!fila) return res.status(404).json({ error: "Ese pendiente ya no existe" })
+    const b = req.body ?? {}
+    const cambio = { Id: pid }
+    const quien = quienEsCaja(req).nombre
+    if (b.sku !== undefined) {
+      const sku = skuLimpio(b.sku)
+      const lista = limpiaProdsPendiente(jsonDe(fila.Productos, []))
+      const x = lista.find(y => y.sku === sku)
+      if (!x) return res.status(400).json({ error: "Ese producto no es de este pendiente" })
+      x.hecho = b.hecho !== false
+      cambio.Productos = JSON.stringify(lista)
+    }
+    if (b.estado === "hecho" || b.estado === "abierto") {
+      cambio.Estado = b.estado
+      cambio.HechoPor = b.estado === "hecho" ? quien : ""
+      cambio.HechoFecha = b.estado === "hecho" ? `${fechaNegocio()} ${horaNegocio()}` : ""
+    }
+    if (b.nota !== undefined) cambio.Nota = String(b.nota ?? "").slice(0, 2000)
+    const editaTodo = b.titulo !== undefined || b.detalle !== undefined || b.productos !== undefined
+    if (editaTodo) {
+      if (req.usuario && nivelDe(req.usuario.rol) < NIVEL_ROL.gerente) return res.status(403).json({ error: "Solo gerencia cambia el pendiente" })
+      if (b.titulo !== undefined) cambio.Titulo = String(b.titulo).trim().slice(0, 140) || fila.Titulo
+      if (b.detalle !== undefined) cambio.Detalle = String(b.detalle).slice(0, 2000)
+      if (b.productos !== undefined) cambio.Productos = JSON.stringify(limpiaProdsPendiente(b.productos))
+    }
+    await nocoPatch(id, cambio)
+    res.json({ ok: true, pendientes: await listaPendientes() })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
 // ── Recepción de mercancía con foto ─────────────────────
 // 1) /leer: la IA lee la foto de la nota del proveedor y devuelve renglones
 //    (cantidad, descripción, empaque, precio). Si la foto no se entiende, lo

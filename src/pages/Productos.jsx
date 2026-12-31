@@ -69,6 +69,13 @@ export default function ProductosPage({ addToast, user, sucursalActiva, editarSk
   const [loading, setLoading]     = useState(true)
   const [error, setError]         = useState(null)
   const [search, setSearch]       = useState("")
+  // Llegando desde Pendientes: solo los productos de ese pendiente
+  const [filtroSkus, setFiltroSkus] = useState(() => {
+    if (editarSku) return null
+    try { const f = JSON.parse(sessionStorage.getItem("elt_filtro_skus") || "null"); return f?.skus?.length ? f : null } catch { return null }
+  })
+  // Se lee una sola vez: al volver a Productos por el menú ya no filtra
+  useEffect(() => { if (!editarSku) sessionStorage.removeItem("elt_filtro_skus") }, [])
   const [tipoFiltro, setTipoFiltro] = useState("all")
   const [factF, setFactF]         = useState("todos")
   const [fotoF, setFotoF]         = useState("todas")
@@ -84,7 +91,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva, editarSk
   const [form, setForm]           = useState(emptyForm)
   // Vendidos sin código que esperan darse de alta (ver Ventas › Sin código)
   const [pendientes, setPendientes] = useState([])
-  const [verPendientes, setVerPendientes] = useState(true)
+  const [verPendientes, setVerPendientes] = useState(!filtroSkus)   // cerrado si vienes de un pendiente del equipo
   const [verGrupos, setVerGrupos] = useState(false)
   const [registrando, setRegistrando] = useState(null)   // pendiente que se está dando de alta
   const registrandoRef = useRef(null)
@@ -345,7 +352,9 @@ export default function ProductosPage({ addToast, user, sucursalActiva, editarSk
   }, [productos])
 
   const filtered = useMemo(() => {
+    const soloSkus = filtroSkus ? new Set(filtroSkus.skus) : null
     const lista = productos.filter((p) => {
+      if (soloSkus && !soloSkus.has(p.sku)) return false
       if (estadoF !== "todos" && estadoDe(p) !== estadoF) return false
       if (precioF === "act" && !ultimaMarca(p)) return false
       if (precioF === "sin" && ultimaMarca(p)) return false
@@ -368,7 +377,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva, editarSk
       lista.sort((a, b) => llave(b).localeCompare(llave(a)))
     }
     return lista
-  }, [productos, search, tipoFiltro, factF, fotoF, precioF, estadoF])
+  }, [productos, search, tipoFiltro, factF, fotoF, precioF, estadoF, filtroSkus])
 
   // Avance de fotos: cuenta dentro del tipo elegido, para poder ir por tandas
   // ("Contenedores: 12 de 35 con foto")
@@ -736,6 +745,14 @@ export default function ProductosPage({ addToast, user, sucursalActiva, editarSk
         )}
       </Modal>
 
+      {filtroSkus && (
+        <div className="pe-filtro">
+          <Icon name="check" size={14} />
+          <span>Pendiente: <strong>{filtroSkus.titulo}</strong> · {filtroSkus.skus.length} productos</span>
+          <button className="btn btn-ghost btn-sm" onClick={() => window.dispatchEvent(new CustomEvent("elt:ir", { detail: "pendientes" }))}>Volver a Pendientes</button>
+          <button className="btn btn-default btn-sm" onClick={() => setFiltroSkus(null)}>Ver todos</button>
+        </div>
+      )}
       <div className="card">
         <div className="card-body" style={{ paddingBottom: 0 }}>
           <div className="filter-bar">
