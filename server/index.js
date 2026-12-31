@@ -464,7 +464,12 @@ async function iaProponerCambios({ resumen, cambios }, quien) {
         const factor = Number(cp.factor)
         if (!cp.label || !(factor > 0)) { avisos.push(`${p.Descripcion}: para agregar una presentación hace falta nombre y piezas`); continue }
         const id = normIA(cp.label).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + "-" + Math.random().toString(36).slice(2, 6)
-        const nueva = { id, label: String(cp.label).trim(), factor, precio: 0, precioMayoreo: 0, activo: true }
+        // Sin nivel la presentación no cuenta como paquete ni caja en inventario
+        const nivel = factor === 1 ? "pieza"
+          : /\bbulto/i.test(cp.label) ? "bulto"
+          : /\bcaja/i.test(cp.label) ? "caja"
+          : "paquete"
+        const nueva = { id, label: String(cp.label).trim(), factor, nivel, precio: 0, precioMayoreo: 0, activo: true, descuento: false, codigoBarras: "", mayoreo: false }
         if (cp.codigoBarras) {
           const mal = revisaCodigo(String(cp.codigoBarras).trim(), id)
           if (mal) avisos.push(`${p.Descripcion}: ${mal}`)

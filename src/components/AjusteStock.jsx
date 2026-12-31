@@ -196,8 +196,10 @@ export default function AjusteStock({
               {cajFac > 0 && (
                 <div className="stock-chip">
                   <span className="sc-label">{cajP.label}</span>
-                  <span className="sc-value">{niveles.caja ?? 0}</span>
-                  {paqFac > 0 && <span className="sc-hint">equiv. {cajEquiv}</span>}
+                  {/* Cuántas cajas completas alcanzan con lo que hay (igual que el paquete),
+                      no solo las que se dieron de alta como caja cerrada */}
+                  <span className="sc-value">{cajEquiv}</span>
+                  {(niveles.caja ?? 0) > 0 && <span className="sc-hint">{niveles.caja} cerradas</span>}
                 </div>
               )}
               {paqFac > 0 && (

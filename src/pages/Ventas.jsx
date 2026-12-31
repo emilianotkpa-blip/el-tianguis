@@ -515,7 +515,10 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     }
 
     if (pres.nivel === "caja" || pres.nivel === "bulto") {
-      if (cajasDisp - enCarrito <= 0) {
+      // Igual que el paquete: el stock base manda (500 pzs = 10 cajas de 50),
+      // aunque no se hayan dado de alta como cajas cerradas
+      const cajasReal = stockBase > 0 ? Math.floor(stockBase / (Number(pres.factor) || 1)) : cajasDisp
+      if (cajasReal - enCarrito <= 0) {
         addToast({ kind: "warn", msg: `Sin cajas disponibles: ${p.name} en ${suc}` })
         return
       }
