@@ -56,6 +56,10 @@ const plan = prods.map(p => {
     const f = Number(x.factor) || 1
     if ((x.nivel === "pieza" || x.nivel === "gramo") && f === 1 && !nuevas.some(n => n.nivel === "gramo")) {
       nuevas.push({ ...x, id: "detalle", label: "Al detalle", factor: null, nivel: "gramo" })
+    } else if (x.nivel === "pieza" && f === 1) {
+      // Otra "pieza" suelta (ej. una bolsa a $2): no se sabe cuánto pesa. Se
+      // apaga; en la báscula "por precio" se cobra igual y sale el peso.
+      nuevas.push({ ...x, activo: false, nota: "Apagada al pasar a kilaje: vender por precio en la báscula" })
     } else if (x.nivel === "gramo" && x.factor == null) {
       nuevas.push(x)                                // ya estaba por gramo
     } else {
@@ -83,7 +87,7 @@ const kg = (g) => `${(g / 1000).toLocaleString("es-MX")} kg`
 for (const x of plan) {
   console.log(`\n${String(x.p.Codigo).padStart(4, "0")} ${x.p.Descripcion}`)
   console.log("  antes:  " + x.antes.pres.map(a => `${a.label.trim()} $${a.precio} (×${a.factor ?? "g"})`).join(" · "))
-  console.log("  después:" + x.nuevas.map(a => ` ${a.label.trim()} $${a.precio}${a.factor ? ` (${kg(a.factor)})` : " por kilo, se pesa"}`).join(" ·"))
+  console.log("  después:" + x.nuevas.map(a => ` ${a.label.trim()} $${a.precio}${a.activo === false ? " [APAGADA]" : ""}${a.factor ? ` (${kg(a.factor)})` : " por kilo, se pesa"}`).join(" ·"))
   if (x.stock) console.log(`  inventario: centro ${kg(x.stock.Centro)} · repostero ${kg(x.stock.Repostero)} · bodega ${kg(x.stock.Bodega)}`)
 }
 
