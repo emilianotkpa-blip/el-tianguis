@@ -6127,3 +6127,88 @@ tr.su-pagado td { background: color-mix(in srgb, var(--ok) 4%, transparent); }
 .rc-hechos li.err { color: var(--err); }
 .rc-aviso { font-size: 13px; padding: 8px 12px; border-radius: 10px; background: color-mix(in srgb, var(--gold-500, #e2b04a) 14%, transparent); }
 @media (max-width: 760px) { .rc-fila { grid-template-columns: 1fr; } .rc-mini { margin-left: 0; } }
+
+/* ── Historial de mercancía ─────────────────────────── */
+.hm-filtros { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; padding: 12px 14px; margin-bottom: 14px; }
+.hm-prod { display: flex; align-items: center; min-width: 0; }
+.hm-prod-buscar { display: flex; align-items: center; gap: 6px; width: min(420px, 80vw); }
+.hm-prod-buscar > :first-child { flex: 1; }
+.hm-prod-chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 6px 5px 10px; border-radius: 999px; background: color-mix(in srgb, var(--wine-700) 10%, transparent); color: var(--wine-700); font-size: 13px; max-width: 420px; }
+.hm-prod-chip strong { font-family: var(--font-mono); }
+.hm-prod-chip button { border: 0; background: transparent; color: inherit; cursor: pointer; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; }
+.hm-prod-chip button:hover { background: color-mix(in srgb, var(--wine-700) 16%, transparent); }
+.hm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.hm-chip { border: 1px solid var(--border); background: var(--bg-elev); color: var(--text-muted); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+.hm-chip:hover { color: var(--text); }
+.hm-chip.activa { background: var(--wine-700); border-color: var(--wine-700); color: #fff; }
+
+.hm-cuerpo { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 14px; align-items: start; }
+.hm-cal { padding: 12px; position: sticky; top: 12px; }
+.hm-cal-cab { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.hm-cal-mes { font-weight: 700; text-transform: capitalize; font-size: 15px; }
+.hm-cal-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
+.hm-cal-dow { text-align: center; font-size: 11px; font-weight: 600; color: var(--text-muted); padding: 2px 0 4px; }
+.hm-dia { position: relative; min-width: 0; min-height: 50px; border: 1px solid transparent; border-radius: 10px; background: var(--bg-sunken); color: var(--text); cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: 5px 2px 3px; gap: 2px; font: inherit; transition: transform var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease); }
+.hm-dia:disabled { opacity: .35; cursor: default; }
+.hm-dia.con { background: color-mix(in srgb, var(--gold-500) calc(var(--hm-int, .2) * 100%), var(--bg-elev)); }
+.hm-dia:not(:disabled):hover { transform: translateY(-1px); border-color: var(--border-strong); }
+.hm-dia.hoy .hm-dia-n { background: var(--text); color: var(--bg-elev); }
+.hm-dia.sel { border-color: var(--wine-700); box-shadow: 0 0 0 2px color-mix(in srgb, var(--wine-700) 30%, transparent); }
+.hm-dia:focus-visible { outline: 2px solid var(--wine-600); outline-offset: 1px; }
+.hm-dia-n { font-size: 12px; font-weight: 700; min-width: 20px; height: 20px; line-height: 20px; border-radius: 999px; padding: 0 4px; }
+.hm-dia-marcas { display: flex; flex-wrap: wrap; justify-content: center; gap: 2px; }
+.hm-m { font-size: 10.5px; font-weight: 700; line-height: 1; padding: 2px 4px; border-radius: 6px; }
+.hm-m.entra { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.hm-m.sale { color: var(--wine-700); background: color-mix(in srgb, var(--wine-700) 12%, transparent); }
+.hm-dia-cant { font-size: 10.5px; font-weight: 700; color: var(--ok); font-family: var(--font-mono); }
+.hm-dia-cant.sale { color: var(--wine-700); }
+.hm-cal-ley { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 10px; font-size: 12px; color: var(--text-muted); }
+.hm-cal-ley .btn { margin-left: auto; }
+
+.hm-linea { min-width: 0; }
+.hm-resumen { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding: 4px 2px 12px; }
+.hm-res-tit { font-size: 17px; font-weight: 700; }
+.hm-res-datos { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; color: var(--text-muted); }
+.hm-res-datos strong { color: var(--text); font-size: 15px; }
+.hm-res-datos strong.ok { color: var(--ok); }
+.hm-res-datos strong.wine { color: var(--wine-700); }
+.hm-vacio { padding: 40px 16px; text-align: center; color: var(--text-muted); display: flex; align-items: center; justify-content: center; gap: 8px; border: 1px dashed var(--border); border-radius: 14px; }
+.hm-vacio.err { color: var(--err); }
+.hm-fecha { margin-bottom: 16px; }
+.hm-fecha-tit { font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--text-muted); margin: 0 0 8px 2px; }
+.hm-eventos { list-style: none; margin: 0; padding: 0; position: relative; display: flex; flex-direction: column; gap: 8px; }
+.hm-eventos::before { content: ""; position: absolute; left: 17px; top: 8px; bottom: 8px; width: 2px; background: var(--border); border-radius: 2px; }
+.hm-ev { display: grid; grid-template-columns: 36px 1fr; gap: 10px; align-items: start; position: relative; }
+.hm-ev-ico { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; background: var(--bg-elev); border: 2px solid currentColor; z-index: 1; }
+.hm-ev.t-ok .hm-ev-ico { color: var(--ok); }
+.hm-ev.t-wine .hm-ev-ico { color: var(--wine-700); }
+.hm-ev.t-err .hm-ev-ico { color: var(--err); }
+.hm-ev.t-info .hm-ev-ico { color: #2c6cb0; }
+.hm-ev.t-muted .hm-ev-ico { color: var(--text-muted); }
+.hm-ev-cuerpo { border: 1px solid var(--border); border-radius: 12px; background: var(--bg-elev); overflow: hidden; }
+.hm-ev-cab { width: 100%; display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.hm-ev-cab:hover { background: var(--bg-sunken); }
+.hm-ev-cab:focus-visible { outline: 2px solid var(--wine-600); outline-offset: -2px; }
+.hm-ev-txt { display: flex; flex-direction: column; min-width: 0; }
+.hm-ev-tit { font-weight: 650; font-size: 14px; }
+.hm-ev-sub { font-size: 12px; color: var(--text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-ev-der { display: flex; align-items: center; gap: 10px; flex-shrink: 0; color: var(--text-muted); }
+.hm-ev-cant { font-family: var(--font-mono); font-weight: 700; font-size: 13.5px; color: var(--text); }
+.hm-ev-cant.entra, .hm-it-cant.entra { color: var(--ok); }
+.hm-ev-cant.sale, .hm-it-cant.sale { color: var(--wine-700); }
+.hm-ev-cant.muted { color: var(--text-muted); font-weight: 600; font-family: inherit; font-size: 12.5px; }
+.hm-ev-hora { font-size: 12px; font-family: var(--font-mono); }
+.hm-ev-det { border-top: 1px solid var(--border); padding: 8px 12px 10px; background: var(--bg-sunken); }
+.hm-ev-nota { font-size: 12px; color: var(--text-muted); margin-bottom: 6px; }
+.hm-ev-det ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.hm-ev-det li { display: grid; grid-template-columns: 48px 1fr auto 24px; gap: 8px; align-items: center; padding: 4px 0; font-size: 13px; border-bottom: 1px dashed var(--border); }
+.hm-ev-det li:last-child { border-bottom: 0; }
+.hm-ev-det .mono { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); }
+.hm-it-cant { font-family: var(--font-mono); font-weight: 700; font-size: 12.5px; }
+.hm-it-ver { border: 0; background: transparent; color: var(--text-muted); cursor: pointer; width: 22px; height: 22px; border-radius: 6px; display: grid; place-items: center; }
+.hm-it-ver:hover { background: var(--bg-elev); color: var(--wine-700); }
+@media (max-width: 900px) {
+  .hm-cuerpo { grid-template-columns: 1fr; }
+  .hm-cal { position: static; }
+  .hm-chips { margin-left: 0; }
+}

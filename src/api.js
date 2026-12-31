@@ -234,3 +234,5 @@ export const putFavoritos   = (suc, skus)  => apiFetch("/api/favoritos", { metho
 export const leerRecepcion  = (dataUrl)    => apiFetch("/api/recepciones/leer", json({ dataUrl }))
 export const postRecepcion  = (b)          => apiFetch("/api/recepciones", json(b))
 export const getRecepciones = ()           => apiFetch("/api/recepciones")
+export const getHistorialMercancia = ({ desde, hasta, sucursal = "", sku = "" }) =>
+  apiFetch(`/api/historial-mercancia?${new URLSearchParams({ desde, hasta, sucursal, sku })}`)

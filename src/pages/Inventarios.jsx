@@ -385,6 +385,9 @@ export default function InventariosPage({ addToast, sucursalActiva, user }) {
           <button className="btn btn-default btn-sm" onClick={() => setRecepcionOpen(true)}>
             <Icon name="upload" size={13} /> Recepción de mercancía
           </button>
+          <button className="btn btn-default btn-sm" onClick={() => window.dispatchEvent(new CustomEvent("elt:ir", { detail: "historial-mercancia" }))} title="Entradas y salidas por día, con calendario">
+            <Icon name="calendar" size={13} /> Historial
+          </button>
           <button className="btn btn-wine btn-sm" onClick={() => setFotoAbierta(true)} title="Toma foto a la nota del proveedor y el sistema la captura">
             <Icon name="camera" size={13} /> Recibir con foto
           </button>

@@ -4838,6 +4838,102 @@ app.post("/api/recepciones", exigeNivel("vendedor"), exigeSucursal(), async (req
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+// ── Historial de mercancía ─────────────────────────────
+// Todo lo que entró y salió en un rango: compras (recepciones y notas de
+// proveedor), envíos entre sucursales, devoluciones, mermas, aperturas de caja
+// (Movimientos) y lo vendido (notas cobradas o que se llevaron sin pagar).
+// Las cantidades van en unidad base (piezas o gramos): el cliente las formatea.
+const momentoNegocio = (ts) => {
+  const ms = Date.parse(String(ts ?? "").replace(" ", "T"))
+  if (!ms) return { fecha: "", hora: "" }
+  const d = new Date(ms)
+  if (!HAY_HUSOS) { const x = new Date(ms - 6 * 3600e3).toISOString(); return { fecha: x.slice(0, 10), hora: x.slice(11, 16) } }
+  return {
+    fecha: new Intl.DateTimeFormat("en-CA", { timeZone: TZ_NEGOCIO, year: "numeric", month: "2-digit", day: "2-digit" }).format(d),
+    hora: new Intl.DateTimeFormat("es-MX", { timeZone: TZ_NEGOCIO, hour: "2-digit", minute: "2-digit", hour12: false }).format(d),
+  }
+}
+
+function claseMovimiento(m) {
+  const t = String(m.Tipo ?? "").toLowerCase(), o = String(m.Observaciones ?? "")
+  if (t.startsWith("apertura")) return "apertura"
+  if (t === "merma") return "merma"
+  if (t === "ajuste") return "ajuste"
+  if (/^(recepción r-|nota proveedor)/i.test(o)) return "compra"
+  if (/^(devolución|cancelación)/i.test(o)) return "devolucion"
+  if (/traspaso|pedido|env[ií]o|→|←/i.test(o)) return "envio"
+  return t === "salida" ? "salida" : "entrada"
+}
+
+app.get("/api/historial-mercancia", exigeNivel("vendedor"), async (req, res) => {
+  const hoy = fechaNegocio()
+  const hasta = fechaValida(req.query.hasta) ? req.query.hasta : hoy
+  let desde = fechaValida(req.query.desde) ? req.query.desde : hasta.slice(0, 8) + "01"
+  if (desde > hasta) desde = hasta
+  if ((Date.parse(hasta) - Date.parse(desde)) / 86400e3 > 93) return res.status(400).json({ error: "Elige un rango de máximo 3 meses" })
+  const suc = normalizaSucursal(req.query.sucursal)
+  const sku = parseInt(req.query.sku, 10) || null
+  const rango = `(Fecha,gte,exactDate,${desde})~and(Fecha,lte,exactDate,${hasta})`
+  try {
+    const campos = "&fields=Id,Folio,Fecha,Sucursal,Cliente,Items_JSON,FechaPago,CreatedAt,EstadoNota"
+    const [movs, ...ventasPorEstado] = await Promise.all([
+      nocoGet(T.movimientos, `&where=${rango}${sku ? `~and(Producto_Codigo,eq,${sku})` : ""}&sort=-Id`),
+      ...["pagada", "por_cobrar"].map(e => nocoGet(T.ventas, `&where=(EstadoNota,eq,${e})~and${rango}${campos}`)),
+    ])
+    // Fecha puede ser texto en NocoDB y entonces el filtro no aplica: se vuelve a filtrar aquí
+    const enRango = (f) => { const x = String(f ?? "").slice(0, 10); return x >= desde && x <= hasta }
+    const eventos = []
+    for (const m of movs) {
+      if (!enRango(m.Fecha)) continue
+      const s = normalizaSucursal(m.Sucursal)
+      if (suc && s !== suc) continue
+      const clase = claseMovimiento(m)
+      const obs = String(m.Observaciones ?? "")
+      const t = String(m.Tipo ?? "").toLowerCase()
+      // Los importados se crearon meses después: su hora de registro no es la del movimiento
+      const cuando = momentoNegocio(m.CreatedAt)
+      const hora = cuando.fecha === String(m.Fecha ?? "").slice(0, 10) ? cuando.hora : ""
+      // Los registros importados traen el proveedor en la columna Sucursal
+      const proveedor = !s && m.Sucursal ? String(m.Sucursal) : ""
+      const grupo = clase === "compra" ? (obs.match(/^(Recepción R-\d+|Nota proveedor \S+)/i)?.[1] ?? obs.split(" · ")[0])
+        : obs ? obs.split(" · ")[0] : `${m.Tipo}|${m.Sucursal ?? ""}`
+      eventos.push({
+        id: "m" + m.Id, fecha: m.Fecha, hora, clase,
+        signo: clase === "apertura" ? 0 : (t === "entrada" ? 1 : -1),
+        sucursal: s ?? "", proveedor,
+        sku: m.Producto_Codigo ? String(m.Producto_Codigo).padStart(4, "0") : "",
+        nombre: String(m.Descripcion ?? "").replace(/^\d+\s+/, ""),
+        cantidad: Math.abs(Number(m.Cantidad) || 0),
+        detalle: obs, responsable: m.Responsable ?? "", grupo,
+      })
+    }
+    for (const n of ventasPorEstado.flat()) {
+      if (!enRango(n.Fecha)) continue
+      const s = normalizaSucursal(n.Sucursal)
+      if (suc && s !== suc) continue
+      let items = []; try { items = JSON.parse(n.Items_JSON || "[]") } catch {}
+      const { hora } = momentoNegocio(n.FechaPago || n.CreatedAt)
+      for (const it of items) {
+        const k = parseInt(it?.sku, 10)
+        if (!k || esLibre(it) || it?.tipo === "descuento") continue
+        if (sku && k !== sku) continue
+        const cantidad = (Number(it.qty) || 0) * (Number(it.factor ?? it.piezasPorUnidad) || 1)
+        if (!cantidad) continue
+        eventos.push({
+          id: `v${n.Id}-${k}-${eventos.length}`, fecha: n.Fecha, hora, clase: "venta", signo: -1,
+          sucursal: s ?? "", sku: String(k).padStart(4, "0"), nombre: it.name ?? it.nombre ?? "",
+          cantidad, detalle: `${n.Folio ?? ""}${n.Cliente && n.Cliente !== "Mostrador" ? ` · ${n.Cliente}` : ""}${n.EstadoNota === "por_cobrar" ? " · se lo llevó sin pagar" : ""}`,
+          folio: n.Folio ?? "", grupo: `ventas|${s ?? ""}`,
+        })
+      }
+    }
+    eventos.sort((a, b) => (b.fecha + b.hora).localeCompare(a.fecha + a.hora))
+    res.json({ desde, hasta, sucursal: suc ?? "", sku: sku ? String(sku).padStart(4, "0") : "", eventos })
+  } catch (err) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
 // Imprimir folio ESC/POS
 app.post("/api/print/folio", async (req, res) => {
   const { folio, printerName: bodyPrinter } = req.body

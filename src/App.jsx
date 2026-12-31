@@ -13,6 +13,7 @@ import PedidosClientesPage from "./pages/PedidosClientes"
 import InventariosPage from "./pages/Inventarios"
 import UtilidadesPage from "./pages/Utilidades"
 import TianguisIAPage from "./pages/TianguisIA"
+import HistorialMercanciaPage from "./pages/HistorialMercancia"
 import ClientesPage from "./pages/Clientes"
 import CotizacionesPage from "./pages/Cotizaciones"
 import ReglasPage from "./pages/Reglas"
@@ -251,6 +252,7 @@ const NAV = [
   { id: "pedidos-clientes",  label: "Pedidos Clientes", icon: "users" },
   { id: "clientes",          label: "Clientes",         icon: "user" },
   { id: "inventarios",       label: "Inventarios",      icon: "warehouse" },
+  { id: "historial-mercancia", label: "Historial mercancía", icon: "calendar" },
   // Dinero que sale del negocio y datos bancarios: solo dirección
   { section: "Compras" },
   { id: "proveedores",       label: "Proveedores",      icon: "building", rolMin: "directivo" },
@@ -296,6 +298,12 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
   const [verComoAbierto, setVerComoAbierto] = useState(false)
 
   const navTo = (p) => { setPage(p); sessionStorage.setItem("elt_page", p); setMenuAbierto(false) }
+  // Otras pantallas piden cambiar de sección con window.dispatchEvent(new CustomEvent("elt:ir", { detail: "pagina" }))
+  useEffect(() => {
+    const ir = (e) => { if (typeof e.detail === "string") navTo(e.detail) }
+    window.addEventListener("elt:ir", ir)
+    return () => window.removeEventListener("elt:ir", ir)
+  }, [])
   // Una alerta con destino: abre la pantalla y le dice qué mostrar (por
   // ahora, un producto vendido sin código para darlo de alta).
   const irAAlerta = (ir) => {
@@ -527,6 +535,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
       case "perfil":             return <PerfilPage addToast={addToast} user={user} />
       case "clientes":           return <ClientesPage addToast={addToast} user={user} />
       case "cotizaciones":       return <CotizacionesPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} />
+      case "historial-mercancia": return <HistorialMercanciaPage addToast={addToast} sucursalActiva={sucursalParaOperar(user.sucursal)} />
       case "inventarios":        return <InventariosPage addToast={addToast} sucursalActiva={sucursalParaOperar(user.sucursal)} user={user} />
       // En "todas" la caja se puede revisar, pero no cobrar: sin sucursal llega null
       case "caja":               return <CajaPage addToast={addToast} sucursalActiva={esTodas(user.sucursal) ? null : user.sucursal} onElegirSucursal={onCambiarSucursalDirecto} user={user} estadoCaja={conCaja ? estadoCaja : null} onAbrirCaja={() => setAperturaVisible(true)} onIniciarCorte={iniciarCorteCaja} onVerCorte={() => minimizarCorte(false)} />
