@@ -6024,3 +6024,18 @@ tr.su-pagado td { background: color-mix(in srgb, var(--ok) 4%, transparent); }
 .cot-sub { font-size: 11px; margin-top: 2px; }
 .cot-pasar p { margin: 0 0 10px; font-size: var(--fs-sm); line-height: 1.5; }
 @media (max-width: 900px) { .cot-cliente { grid-template-columns: 1fr 1fr; } }
+
+/* ── Teclado en todo el sistema ── */
+.atj-capa .modal-backdrop { z-index: 400; }
+.atj { display: flex; flex-direction: column; gap: 14px; }
+.atj-buscar { width: 100%; }
+.atj-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px 22px; max-height: 62vh; overflow-y: auto; padding-right: 4px; }
+.atj-sec h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--wine-600); }
+.atj-fila { display: grid; grid-template-columns: 118px 1fr; gap: 10px; align-items: baseline; padding: 5px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+.atj-teclas { display: flex; flex-wrap: wrap; gap: 3px; }
+.atj-pie { font-size: 12px; }
+.sidebar-item:focus-visible { outline: 2px solid var(--gold-500, #e2b04a); outline-offset: -2px; }
+.vr-item { border-radius: 10px; }
+.vr-item:focus-visible { outline: 2px solid var(--wine-600); outline-offset: 1px; background: color-mix(in srgb, var(--wine-600) 6%, transparent); }
+.vr-tablero-teclas { display: contents; }
+.vr-tablero-teclas .tb-panel-cuerpo button:focus-visible { outline: 2px solid var(--wine-600); outline-offset: 1px; }

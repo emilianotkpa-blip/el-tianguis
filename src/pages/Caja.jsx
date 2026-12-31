@@ -704,6 +704,18 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
     return () => window.removeEventListener("keydown", onKey)
   }, [vista, wizardNota, previewNota, editando, ventaRapida])
 
+  // F2: abrir Venta rápida desde la cola
+  useEffect(() => {
+    if (vista !== "cola" || wizardNota || previewNota || editando || ventaRapida) return
+    const onKey = (e) => {
+      if (e.key !== "F2" || hayVentana()) return
+      e.preventDefault()
+      if (!sinSucursal) setVentaRapida(true)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  })
+
   // Nota encontrada: Enter = "Sí, cobrar esta nota", Esc = cancelar. El
   // Enter del lector que la buscó ya pasó (e.repeat / se suelta antes).
   useEffect(() => {
@@ -960,7 +972,7 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
           <div className="page-actions">
             {/* El cajero puede vender sin pasar por el flujo de tres pasos */}
             <button className="btn btn-wine" disabled={sinSucursal} title={porQueNo} onClick={() => setVentaRapida(true)}>
-              <Icon name="cart" size={14} /> Venta rápida
+              <Icon name="cart" size={14} /> Venta rápida <kbd className="kbd kbd-atajo">F2</kbd>
             </button>
             {/* Efectivo que sale del cajón: se descuenta solo en el siguiente corte */}
             <button className="btn btn-default" disabled={sinSucursal} title={porQueNo} onClick={() => setGastosAbierto(true)}>

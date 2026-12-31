@@ -34,6 +34,7 @@ import { puedeVer, esAdmin, puedeElegirSucursal, entraSinElegirSucursal, puedeCa
 import ElegirSucursal from "./components/ElegirSucursal"
 import { coincide } from "./buscar"
 import VerComo from "./components/VerComo"
+import AtajosTeclado from "./components/AtajosTeclado"
 
 function SplashScreen({ progress = 0, statusText = "Cargando negocio…", onDone }) {
   const [fading, setFading] = useState(false)
@@ -378,6 +379,8 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
   const [notasCaja, setNotasCaja] = useState(0)
   const [globalSearch, setGlobalSearch] = useState("")
   const [buscaAbierta, setBuscaAbierta] = useState(false)   // la lista solo con el buscador en uso
+  const [buscaSel, setBuscaSel] = useState(0)               // destino marcado con ↑ ↓
+  const [atajos, setAtajos] = useState(false)               // glosario de teclas (F1)
   // Si el navegador metió el correo del login aquí, se limpia
   useEffect(() => { if (/@/.test(globalSearch) && !buscaAbierta) setGlobalSearch("") }, [globalSearch, buscaAbierta])
   // Un clic o toque fuera del buscador cierra la lista (y su aviso)
@@ -447,10 +450,45 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
         searchRef.current?.select()
       }
       if (e.key === "Escape") setGlobalSearch("")
+      // F1 (o Ctrl + /, o ? fuera de un campo): glosario de teclas
+      const enCampo = e.target?.closest?.("input, textarea, select, [contenteditable=true]")
+      if (e.key === "F1" || ((e.ctrlKey || e.metaKey) && e.key === "/") || (e.key === "?" && !enCampo)) {
+        e.preventDefault(); setAtajos(true); return
+      }
+      // Ctrl + M: al menú de la izquierda (la pantalla abierta queda marcada)
+      if ((e.ctrlKey || e.metaKey) && (e.key === "m" || e.key === "M") && !e.shiftKey) {
+        e.preventDefault()
+        if (document.querySelector(".vr-overlay")) return   // Venta rápida tapa el menú
+        const nav = navRef.current
+        const el = nav?.querySelector(".sidebar-item.active") ?? nav?.querySelector(".sidebar-item")
+        if (window.matchMedia("(max-width: 900px)").matches) setMenuAbierto(true)
+        el?.focus(); el?.scrollIntoView({ block: "nearest" })
+      }
     }
+    const abrir = () => setAtajos(true)
     window.addEventListener("keydown", handler)
-    return () => window.removeEventListener("keydown", handler)
+    window.addEventListener("elt:atajos", abrir)
+    return () => { window.removeEventListener("keydown", handler); window.removeEventListener("elt:atajos", abrir) }
   }, [])
+
+  // En el menú: ↑ ↓ (Inicio / Fin) recorren las pantallas, Enter abre, Esc
+  // regresa a la pantalla abierta.
+  const teclasMenu = (e) => {
+    const items = [...(navRef.current?.querySelectorAll(".sidebar-item") ?? [])]
+    const i = items.indexOf(document.activeElement)
+    if (i < 0) return
+    const ir = (j) => { e.preventDefault(); items[(j + items.length) % items.length]?.focus() }
+    if (e.key === "ArrowDown") ir(i + 1)
+    else if (e.key === "ArrowUp") ir(i - 1)
+    else if (e.key === "Home") ir(0)
+    else if (e.key === "End") ir(items.length - 1)
+    else if (e.key === "Escape") {
+      e.preventDefault()
+      document.activeElement.blur()
+      const campo = mainRef.current?.querySelector("[data-buscador-principal], input:not([type=hidden]):not([disabled])")
+      if (campo) campo.focus()
+    }
+  }
 
   const addToast = (t) => {
     const id = Date.now() + Math.random()
@@ -548,7 +586,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
           )
         })()}
 
-        <nav className="sidebar-nav" ref={navRef}>
+        <nav className="sidebar-nav" ref={navRef} onKeyDown={teclasMenu} aria-label="Menú (Ctrl + M)">
           <span
             className={"sidebar-indicator" + (indicator.on ? " on" : "")}
             style={{ transform: `translateY(${indicator.top}px)`, height: indicator.height }}
@@ -629,10 +667,24 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
             data-lpignore="true" data-1p-ignore="true" data-form-type="other"
             placeholder="Ir a una pantalla… (Ctrl+K)"
             value={globalSearch}
-            onChange={(e) => { setGlobalSearch(e.target.value); setBuscaAbierta(true) }}
+            onChange={(e) => { setGlobalSearch(e.target.value); setBuscaAbierta(true); setBuscaSel(0) }}
             onFocus={() => setBuscaAbierta(true)}
             onBlur={() => setTimeout(() => setBuscaAbierta(false), 150)}
-            onKeyDown={(e) => { if (e.key === "Escape") { setGlobalSearch(""); setBuscaAbierta(false); e.currentTarget.blur() } }}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") { setGlobalSearch(""); setBuscaAbierta(false); e.currentTarget.blur(); return }
+              // ↑ ↓ eligen la pantalla y Enter la abre
+              const destinos = NAV.filter(n => n.id && puedeVer(user, n.rolMin)).filter(n => coincide(globalSearch, n.label))
+              if (!globalSearch || !destinos.length) return
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault()
+                setBuscaSel(s => (s + (e.key === "ArrowDown" ? 1 : -1) + destinos.length) % destinos.length)
+              } else if (e.key === "Enter") {
+                e.preventDefault()
+                navTo(destinos[Math.min(buscaSel, destinos.length - 1)].id)
+                setGlobalSearch(""); setBuscaAbierta(false); e.currentTarget.blur()
+                setTimeout(() => mainRef.current?.querySelector("[data-buscador-principal], input:not([type=hidden]):not([disabled])")?.focus(), 80)
+              }
+            }}
           />
           {globalSearch && (
             <button type="button" className="header-search-limpiar" aria-label="Borrar búsqueda"
@@ -659,10 +711,10 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
                     </button>
                   </div>
                 )
-                return destinos.map(n => (
+                return destinos.map((n, i) => (
                   <div
                     key={n.id}
-                    style={{ padding: "10px 14px", cursor: "pointer", fontSize: 13, borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 10 }}
+                    style={{ padding: "10px 14px", cursor: "pointer", fontSize: 13, borderBottom: "1px solid var(--border)", display: "flex", alignItems: "center", gap: 10, background: i === Math.min(buscaSel, destinos.length - 1) ? "var(--bg-hover, rgba(0,0,0,.05))" : undefined }}
                     onMouseDown={() => { navTo(n.id); setGlobalSearch("") }}
                   >
                     <Icon name={n.icon} size={14} /> {n.label}
@@ -685,6 +737,9 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
             title={theme === "dark" ? "Modo claro" : "Modo oscuro"}
           >
             <Icon name={theme === "dark" ? "sun" : "moon"} size={16} />
+          </button>
+          <button className="header-icon-btn" onClick={() => setAtajos(true)} title="Atajos de teclado (F1)" aria-label="Atajos de teclado">
+            <Icon name="keyboard" size={16} />
           </button>
           <button className="header-icon-btn" onClick={() => setNotifOpen(!notifOpen)} title="Notificaciones">
             <Icon name="bell" size={16} />
@@ -791,6 +846,7 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
 
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} addToast={addToast} />}
       <Toast toasts={toasts} onDismiss={dismissToast} />
+      <AtajosTeclado open={atajos} onClose={() => setAtajos(false)} />
       <ComparadorFlotante />
     </div>
     </ComparadorProvider>

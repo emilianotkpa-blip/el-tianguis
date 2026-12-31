@@ -33,6 +33,8 @@ const CAMBIO_MAXIMO = 5000
 
 const METODOS = ["Efectivo", "Tarjeta", "Transferencia", "Vale"]
 const ICONO_METODO = { Efectivo: "money", Tarjeta: "card", Transferencia: "transfer", Vale: "receipt" }
+// En el monto: una letra elige la forma de pago
+const LETRA_METODO = { e: "Efectivo", t: "Tarjeta", r: "Transferencia", v: "Vale" }
 
 // Venta rápida: el mostrador cobra sin pasar por el flujo de tres pasos.
 // Escanea o toca, cobra e imprime el ticket en la misma pantalla.
@@ -307,6 +309,9 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     setCuantos(n => n + TANDA); return false
   }, [cuantos, coincidentes.length])
   useRejillaTeclado({ ref: gridRef, selector: ".vr-tile", searchRef, activo: !presProducto && !pesando && !cobrada && libreAbierto == null, onPasarPagina: masProductos })
+  // Tablero: ↓ desde el buscador entra a los renglones y las flechas los recorren
+  const tableroRef = useRef(null)
+  useRejillaTeclado({ ref: tableroRef, selector: ".tb-panel-cuerpo button:not(:disabled)", searchRef, activo: enTablero && !search.trim() && !presProducto && !pesando && !cobrada && libreAbierto == null })
 
   // ── Cobro ────────────────────────────────────────────
   const cobrar = async () => {
@@ -469,10 +474,75 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     setTimeout(() => searchRef.current?.focus(), 0)
   }
 
+  // ── Teclado: cliente, renglones de la nota y avanzar ──
+  const enfocarCliente = () => {
+    const b = document.querySelector(".vr-cobro .ce .select-trigger")
+    if (!b) return
+    b.focus()
+    if (b.getAttribute("aria-expanded") !== "true") b.click()
+  }
+  const lineasDom = () => [...document.querySelectorAll(".vr-items .vr-item")]
+  const enfocarLinea = (i) => {
+    const ls = lineasDom()
+    if (!ls.length) return false
+    const el = ls[Math.max(0, Math.min(ls.length - 1, i ?? ls.length - 1))]
+    el.focus(); el.scrollIntoView({ block: "nearest" })
+    return true
+  }
+  const enCobro = (t) => pagoRefs.current.includes(t) || t === folioRef.current || !!t?.closest?.(".vr-pago-fila")
+  // F10: de los productos al cobro; en el cobro, cobra (o dice qué falta)
+  const avanzar = (t) => {
+    if (cobrada) return nuevaVenta()
+    if (!cart.length) { addToast({ kind: "warn", msg: "La nota está vacía: agrega productos primero" }); return searchRef.current?.focus() }
+    if (!enCobro(t)) return irAPago(0)
+    if (puedeCobrar) return cobrar()
+    if (tieneTarjeta && !folioTerminal.trim()) { addToast({ kind: "warn", msg: "Falta el folio de la terminal" }); return folioRef.current?.focus() }
+    if (falta > 0) addToast({ kind: "warn", msg: `Faltan ${fmtMoney(falta)}: escríbelo o agrega otra forma de pago con +` })
+  }
+  const teclasLinea = (e, i, it) => {
+    if (e.target !== e.currentTarget || e.ctrlKey || e.altKey || e.metaKey) return
+    const qtyInput = e.currentTarget.querySelector(".qty-stepper input")
+    const k = e.key
+    if (k === "ArrowDown") { e.preventDefault(); if (!enfocarLinea(i + 1) || i + 1 >= cart.length) irAPago(0) }
+    else if (k === "ArrowUp") { e.preventDefault(); if (i === 0) searchRef.current?.focus(); else enfocarLinea(i - 1) }
+    else if (k === "+" || k === "=") { e.preventDefault(); setQty(it.key, it.qty + 1) }
+    else if (k === "-") {
+      e.preventDefault(); setQty(it.key, it.qty - 1)
+      if (it.qty - 1 <= 0) setTimeout(() => { if (!enfocarLinea(i)) searchRef.current?.focus() }, 30)
+    }
+    else if (k === "Delete" || k === "Backspace") {
+      e.preventDefault(); setQty(it.key, 0)
+      setTimeout(() => { if (!enfocarLinea(i)) searchRef.current?.focus() }, 30)
+    }
+    else if (/^[1-9]$/.test(k) && qtyInput) {
+      // El número es la nueva cantidad; los siguientes se escriben en el campo
+      e.preventDefault(); setQty(it.key, Number(k))
+      setTimeout(() => qtyInput.focus(), 0)
+    }
+    else if (k === "Enter" && qtyInput) { e.preventDefault(); qtyInput.focus(); qtyInput.select() }
+    else if (k === "Escape") { e.preventDefault(); searchRef.current?.focus() }
+  }
+
   // Enter cobra cuando hay carrito y el buscador está vacío
   useEffect(() => {
     const onKey = (e) => {
-      if (llevar || document.querySelector(".vr-overlay .modal-backdrop, .vr-overlay .pm-overlay")) return
+      if (llevar || document.querySelector(".modal-backdrop, .pm-overlay")) return
+      const hayVentanita = presProducto || pesando || libreAbierto != null
+      const F = { F2: 1, F3: 1, F4: 1, F6: 1, F7: 1, F9: 1, F10: 1 }
+      if (F[e.key]) {
+        e.preventDefault()
+        if (hayVentanita || document.querySelector(".select-menu") && e.key !== "F10" && e.key !== "F3") return
+        if (e.key === "F10") { if (!hayVentanita) avanzar(e.target); return }
+        if (cobrada) return
+        if (e.key === "F2") { setFilaPago(-1); searchRef.current?.focus(); searchRef.current?.select() }
+        else if (e.key === "F3") enfocarCliente()
+        else if (e.key === "F4") { if (!enfocarLinea()) addToast({ kind: "warn", msg: "La nota está vacía" }) }
+        else if (e.key === "F6") abrirLlevar()
+        else if (e.key === "F7") setVista(enTablero ? "normal" : "tablero")
+        else if (e.key === "F9") setLibreAbierto(search.trim())
+        return
+      }
+      if (e.key !== "F8" && e.target?.closest?.(".vr-item") && e.target.tagName !== "INPUT") return   // lo maneja el renglón
       if (e.key === "F8") {
         e.preventDefault()
         if (!presProducto && !pesando && libreAbierto == null) ponerActualEnEspera()
@@ -601,12 +671,14 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
               <span className="vr-search-scan"><Icon name="barcode" size={15} /></span>
               </div>
               <button type="button" className="btn btn-default btn-sm vr-libre-btn" onClick={() => setLibreAbierto(search.trim())} title="Cobrar algo que no está en el catálogo">
-                <Icon name="plus" size={12} /> Sin código
+                <Icon name="plus" size={12} /> Sin código <kbd className="kbd kbd-atajo">F9</kbd>
               </button>
             </div>
 
             {enTablero && !search.trim() ? (
-              <TableroMostrador suc={suc} user={user} addToast={addToast} refrescar={ventas} onRetomar={retomar} />
+              <div ref={tableroRef} className="vr-tablero-teclas">
+                <TableroMostrador suc={suc} user={user} addToast={addToast} refrescar={ventas} onRetomar={retomar} />
+              </div>
             ) : (
             <div className="vr-grid" ref={gridRef}>
               {cargando
@@ -646,8 +718,9 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
             <div className="vr-items">
               {cart.length === 0
                 ? <div className="vr-vacio">Escanea un producto para empezar</div>
-                : cart.map(it => (
-                  <div key={it.key} className="vr-item">
+                : cart.map((it, i) => (
+                  <div key={it.key} className="vr-item" tabIndex={0} onKeyDown={e => teclasLinea(e, i, it)}
+                    aria-label={`${it.name}, ${it.qty} × ${it.presLabel ?? ""}. + o − cambia la cantidad, Supr la quita`}>
                     <div style={{ minWidth: 0 }}>
                       <div className="vr-item-name">{it.name}</div>
                       <div className="vr-item-pres">
@@ -662,7 +735,11 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                         <button onClick={() => setQty(it.key, it.qty - 1)}>−</button>
                         <input
                           type="number" min="1" value={it.qty}
-                          onChange={e => setQty(it.key, parseInt(e.target.value) || 0)}
+                          onChange={e => { const n = parseInt(e.target.value); if (!isNaN(n)) setQty(it.key, n) }}
+                          onKeyDown={e => {
+                            // Enter o Esc: regresa al renglón (y de ahí ↑ ↓ o F10)
+                            if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); e.stopPropagation(); e.currentTarget.closest(".vr-item")?.focus() }
+                          }}
                         />
                         <button onClick={() => setQty(it.key, it.qty + 1)}>+</button>
                       </div>
@@ -717,8 +794,11 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                           if (j < 0) { setFilaPago(-1); searchRef.current?.focus() }
                           else if (j < pagos.length) irAPago(j)
                           else if (tieneTarjeta) folioRef.current?.focus()
+                          else { setFilaPago(-1); enfocarCliente() }
                         } else if (e.key === "+") {
                           e.preventDefault(); addPago()
+                        } else if (LETRA_METODO[e.key.toLowerCase()] && !e.ctrlKey && !e.altKey) {
+                          e.preventDefault(); setPagoField(i, "metodo", LETRA_METODO[e.key.toLowerCase()])
                         }
                       }}
                       aria-label={`Monto en ${pg.metodo} (← → cambia la forma de pago)`}
@@ -759,8 +839,8 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
               {cart.length > 0 && (
                 <div className="cp-ayuda vr-ayuda">
                   {filaPago < 0
-                    ? <><kbd>Enter</kbd> pasar al cobro</>
-                    : <><kbd>←</kbd><kbd>→</kbd> forma de pago · <kbd>↑</kbd><kbd>↓</kbd> renglón · <kbd>+</kbd> repartir · <kbd>Enter</kbd> cobrar · <kbd>Esc</kbd> volver</>}
+                    ? <><kbd>F10</kbd> pasar al cobro · <kbd>F4</kbd> cambiar cantidades · <kbd>F3</kbd> cliente</>
+                    : <><kbd>←</kbd><kbd>→</kbd> o <kbd>E</kbd><kbd>T</kbd><kbd>R</kbd><kbd>V</kbd> forma de pago · <kbd>+</kbd> repartir · <kbd>F3</kbd> cliente · <kbd>F10</kbd> cobrar · <kbd>Esc</kbd> volver</>}
                 </div>
               )}
 
@@ -769,7 +849,10 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                 <div className="vr-terminal">
                   <label>Folio de la terminal</label>
                   <input ref={folioRef}
-                    onKeyDown={e => { if (e.key === "ArrowUp") { e.preventDefault(); irAPago(pagos.length - 1) } }}
+                    onKeyDown={e => {
+                      if (e.key === "ArrowUp") { e.preventDefault(); irAPago(pagos.length - 1) }
+                      else if (e.key === "ArrowDown") { e.preventDefault(); enfocarCliente() }
+                    }}
                     value={folioTerminal}
                     onChange={e => setFolioTerminal(e.target.value)}
                     placeholder="Requerido para cobrar con tarjeta"
@@ -780,7 +863,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
 
               <button className="btn btn-default vr-llevar" onClick={abrirLlevar} disabled={!cart.length || cobrando}
                 title="El cliente se lleva la mercancía y paga después: sale del inventario y queda en Caja por cobrar">
-                <Icon name="truck" size={14} /> Se lo lleva · paga después
+                <Icon name="truck" size={14} /> Se lo lleva · paga después <kbd className="kbd kbd-atajo">F6</kbd>
               </button>
               <button
                 className="btn btn-wine btn-lg vr-cobrar"
@@ -789,7 +872,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
               >
                 <Icon name="check" size={15} />
                 {cobrando ? "Cobrando…" : `Cobrar ${fmtMoney(total)}`}
-                {!cobrando && puedeCobrar && <kbd className="kbd">Enter</kbd>}
+                {!cobrando && puedeCobrar && <kbd className="kbd">F10</kbd>}
               </button>
             </div>
           </div>

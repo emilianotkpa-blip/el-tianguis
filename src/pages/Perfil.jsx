@@ -2,6 +2,7 @@ import { useState, useEffect } from "react"
 import Icon from "../components/Icon"
 import { getPerfil, cambiarContrasena } from "../api"
 import { SUCURSALES } from "../data"
+import { abrirAtajos } from "../components/AtajosTeclado"
 import { huellaGuardada, huellaDisponible, activarHuella, olvidarHuella } from "../huella"
 
 const MINIMO = 8
@@ -145,6 +146,19 @@ export default function PerfilPage({ addToast, user }) {
             )}
           </div>
         </div>
+        <div className="card">
+          <div className="card-body">
+            <h2 className="perfil-titulo"><Icon name="keyboard" size={16} /> Atajos de teclado</h2>
+            <p className="perfil-nota">
+              Todo el sistema se puede usar sin mouse. La lista completa de teclas está en el glosario,
+              que también se abre con <kbd className="kbd">F1</kbd> desde cualquier pantalla.
+            </p>
+            <button type="button" className="btn btn-default" onClick={abrirAtajos}>
+              <Icon name="keyboard" size={14} /> Ver el glosario de teclas <kbd className="kbd kbd-atajo">F1</kbd>
+            </button>
+          </div>
+        </div>
+
         <div className="card perfil-huella">
           <div className="card-body">
             <h2 className="perfil-titulo"><Icon name="fingerprint" size={16} /> Entrar con huella</h2>
