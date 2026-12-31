@@ -59,6 +59,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   const [cobrada, setCobrada]     = useState(null)   // { folio, pagos, totals, cambio, items }
   const searchRef = useRef(null)
   const pagoRefs  = useRef([])
+  const rafagaPago = useRef({ n: 0, ultimo: 0, antes: "" })   // detecta la pistola escribiendo en el monto
   const folioRef  = useRef(null)
   const [filaPago, setFilaPago] = useState(-1)   // renglón de pago con el cursor (-1: ninguno)
   const [vista, setVistaEstado] = useState(vistaGuardada)
@@ -283,8 +284,8 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   }
 
   // Escáner: código de presentación primero, luego código de producto
-  const onEnterBusqueda = () => {
-    const q = search.trim()
+  const onEnterBusqueda = (texto) => {
+    const q = String(texto ?? search).trim()
     if (!q) return
     setSearch("")
     for (const p of productos) {
@@ -700,7 +701,15 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                 placeholder={enTablero ? "Escanea o escribe para buscar productos…" : "Escanea o busca por nombre o código…"}
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); onEnterBusqueda() } }}
+                onKeyDown={e => {
+                  if (e.key !== "Enter") return
+                  e.preventDefault()
+                  // Con código escrito, el Enter es solo del buscador: si sigue de largo,
+                  // el atajo general lo toma como "ir al cobro" y el siguiente escaneo
+                  // cae en lo que entrega el cliente.
+                  const v = e.currentTarget.value.trim()
+                  if (v) { e.stopPropagation(); onEnterBusqueda(v) }
+                }}
               />
               <span className="vr-search-scan"><Icon name="barcode" size={15} /></span>
               </div>
@@ -859,6 +868,21 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                       onFocus={() => setFilaPago(i)}
                       onBlur={() => setFilaPago(f => f === i ? -1 : f)}
                       onKeyDown={e => {
+                        // Una ráfaga de dígitos + Enter es la pistola, no la cajera: se regresa
+                        // el monto como estaba y el código se agrega como producto.
+                        const ahora = performance.now(), r = rafagaPago.current
+                        if (/^\d$/.test(e.key)) {
+                          if (ahora - r.ultimo > 60) { r.n = 0; r.antes = e.currentTarget.value }
+                          r.n++; r.ultimo = ahora
+                        } else if (e.key === "Enter" && r.n >= 6 && ahora - r.ultimo < 120) {
+                          e.preventDefault(); e.stopPropagation()
+                          const v = e.currentTarget.value
+                          const codigo = v.startsWith(r.antes) ? v.slice(r.antes.length) : v
+                          setPagoField(i, "monto", r.antes); r.n = 0
+                          setFilaPago(-1); searchRef.current?.focus()
+                          onEnterBusqueda(codigo)
+                          return
+                        } else if (e.key !== "Shift") r.n = 0
                         // ← → forma de pago · ↑ ↓ otro renglón (↑ desde el primero
                         // regresa al buscador) · + reparte el pago
                         if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
