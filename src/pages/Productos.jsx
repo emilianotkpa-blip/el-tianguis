@@ -29,7 +29,24 @@ const emptyForm = {
   // "" = la del tipo (bolsas en gramos, vasos en piezas…); "pieza" o "gramo"
   // si este producto se cuenta distinto que los demás de su tipo
   unidadBase: "",
+  // ¿Se pesa en la báscula al venderlo? "" = lo normal (lo que va en gramos sí)
+  bascula: "",
 }
+
+// Caja o bulto armado con paquetes: su precio normal es la suma de los
+// paquetes (20 paq × $25 = $500). El precio real, con el descuento que se le
+// hace a quien se lleva la caja, va en el de mayoreo.
+const precioCajaAuto = (p, lista) => {
+  if (!(p.nivel === "caja" || p.nivel === "bulto")) return null
+  const n = parseInt(p.contieneN) || 0
+  const pp = parseFloat(lista.find(x => x.id === p.contienePres)?.precio)
+  return n > 0 && pp > 0 ? Math.round(n * pp * 100) / 100 : null
+}
+// Las cajas que siguen en automático toman la suma de sus paquetes
+const recalcCajas = (lista) => lista.map(p => {
+  const a = precioCajaAuto(p, lista)
+  return a != null && p.precioAuto !== false ? { ...p, precio: String(a) } : p
+})
 
 // Genera un id único para presentaciones adicionales (multiPaq)
 function genPresId(base, presentaciones) {
@@ -118,6 +135,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
       codigoBarras: p.codigoBarras || "",
       grupo: p.grupo || "",
       unidadBase: p.unidadBase || "",
+      bascula: p.bascula || "",
     })
     const pres = Array.isArray(p.presentaciones) && p.presentaciones.length
       ? p.presentaciones.map(x => ({
@@ -131,7 +149,11 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
           contienePres:  x.contienePres || "",
         }))
       : buildPresFromTipo(p.tipo)
-    setPresentaciones(pres)
+    // Una caja con un precio distinto a la suma de sus paquetes lo puso alguien a mano: se respeta
+    setPresentaciones(pres.map(x => {
+      const a = precioCajaAuto(x, pres)
+      return a == null ? x : { ...x, precioAuto: !(parseFloat(x.precio) > 0) || Math.abs(parseFloat(x.precio) - a) < 0.005 }
+    }))
   }
 
   const openNew = async () => {
@@ -382,7 +404,15 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
     setPresentaciones(prev => prev.map((p, i) => i === idx ? { ...p, activo: !p.activo } : p))
   }
   const setPresPrecio = (idx, val) => {
-    setPresentaciones(prev => prev.map((p, i) => i === idx ? { ...p, precio: val } : p))
+    setPresentaciones(prev => recalcCajas(prev.map((p, i) => {
+      if (i !== idx) return p
+      // Escribir el precio de una caja a mano la saca del automático
+      const a = precioCajaAuto(p, prev)
+      return { ...p, precio: val, ...(a != null ? { precioAuto: Math.abs((parseFloat(val) || 0) - a) < 0.005 } : {}) }
+    })))
+  }
+  const usarPrecioCajaAuto = (idx) => {
+    setPresentaciones(prev => recalcCajas(prev.map((p, i) => i === idx ? { ...p, precioAuto: true } : p)))
   }
   const setPresFactor = (idx, val) => {
     const num = parseInt(val, 10) || 1
@@ -414,6 +444,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
       const newN     = parseInt(n) || 0
       return { ...p, contieneN: newN || "", factor: newN > 0 && paqFac > 0 ? newN * paqFac : p.factor }
     }))
+    setPresentaciones(prev => recalcCajas(prev))
   }
   const setPresContienePres = (idx, presId) => {
     setPresentaciones(prev => prev.map((p, i) => {
@@ -423,6 +454,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
       const n       = parseInt(p.contieneN) || 0
       return { ...p, contienePres: presId, factor: n > 0 && paqFac > 0 ? n * paqFac : p.factor }
     }))
+    setPresentaciones(prev => recalcCajas(prev))
   }
 
   const addPresType = (nivel) => {
@@ -488,6 +520,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
         precio: presActivas.find(p => p.factor)?.precio ? parseFloat(presActivas.find(p => p.factor).precio) : 0,
         piezasPorUnidad: presActivas.find(p => p.nivel === "pieza")?.factor ?? 1,
         unidadBase: unidad,
+        bascula: form.bascula || "",
       }
       if (editing) { await patchProducto(editing._id, payload) }
       else {
@@ -551,6 +584,26 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
   const stockEditando = editing ? Object.values(editing.stock ?? {}).reduce((s, v) => s + (Number(v) || 0), 0) : 0
   const unidadBloqueada = !!editing && stockEditando !== 0
   // Presentaciones que pueden ser referenciadas por caja/bulto como "contiene N × paq"
+  // ¿Se pesa? Lo elegido aquí o, si no se eligió, lo normal: lo que va en gramos sí
+  const seBascula = form.bascula ? form.bascula === "si" : esGramoF
+  const precioKiloForm = (() => {
+    const det = presentaciones.find(x => x.id === "detalle" || (x.factor == null && x.nivel === "gramo"))
+    if (parseFloat(det?.precio) > 0) return parseFloat(det.precio)
+    const kilo = presentaciones.find(x => Number(x.factor) === 1000 && parseFloat(x.precio) > 0)
+    return kilo ? parseFloat(kilo.precio) : 0
+  })()
+  const elegirBascula = (v) => {
+    if (v === "no") return setForm(f => ({ ...f, bascula: "no" }))
+    if (!esGramoF && unidadBloqueada) {
+      return addToast({ kind: "warn", msg: "Este producto se cuenta en piezas y tiene inventario: déjalo en cero para pasarlo a kilaje" })
+    }
+    setForm(f => ({ ...f, bascula: "si", unidadBase: "gramo" }))
+    // Para pesar hace falta el precio del kilo al detalle
+    setPresentaciones(prev => prev.some(x => x.factor == null && x.nivel === "gramo") ? prev : [{
+      id: "detalle", label: "Al detalle", factor: null, nivel: "gramo", activo: true, opcional: true, descuento: false,
+      precio: String(prev.find(x => Number(x.factor) === 1000 && parseFloat(x.precio) > 0)?.precio ?? ""), codigoBarras: "",
+    }, ...prev])
+  }
   const availablePaqs = presentaciones.filter(p =>
     p.nivel === "paquete" || (p.nivel === "gramo" && p.factor >= 1000)
   )
@@ -1060,7 +1113,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
                       key={v} type="button" role="radio" aria-checked={unidad === v}
                       className={"unidad-op" + (unidad === v ? " activa" : "")}
                       disabled={unidadBloqueada}
-                      onClick={() => setForm(f => ({ ...f, unidadBase: v }))}
+                      onClick={() => setForm(f => ({ ...f, unidadBase: v, bascula: v === "pieza" && f.bascula === "si" ? "" : f.bascula }))}
                     >{l}</button>
                   ))}
                 </div>
@@ -1068,6 +1121,27 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
                   {unidadBloqueada
                     ? "Tiene inventario: para cambiarlo, déjalo primero en cero"
                     : esGramoF ? "Cada presentación dice cuántos gramos trae (p. ej. 10 g, 250 g, 1000 g)" : "Cada presentación dice cuántas piezas trae"}
+                </span>
+              </div>
+
+              {/* Báscula: lo que va por kilaje se pesa al venderlo, salvo que aquí se diga que no */}
+              <div className="unidad-elegir">
+                <span className="unidad-elegir-txt">Báscula</span>
+                <div className="unidad-seg" role="radiogroup" aria-label="¿Se pesa al venderlo?">
+                  {[["si", "Se pesa"], ["no", "No se pesa"]].map(([v, l]) => (
+                    <button
+                      key={v} type="button" role="radio" aria-checked={seBascula === (v === "si")}
+                      className={"unidad-op" + (seBascula === (v === "si") ? " activa" : "")}
+                      onClick={() => elegirBascula(v)}
+                    >{v === "si" && <Icon name="scale" size={12} />} {l}</button>
+                  ))}
+                </div>
+                <span className="unidad-elegir-ayuda">
+                  {seBascula
+                    ? (precioKiloForm > 0
+                        ? `Al venderlo se abre la báscula a ${fmtMoney(precioKiloForm)}/kg (precio de «Al detalle» o del kilo)`
+                        : "Al venderlo se abre la báscula. Falta el precio por kilo: ponlo en «Al detalle»")
+                    : esGramoF ? "Se vende solo por sus presentaciones (1 kg, bulto…), sin pesar" : "Se vende por pieza o paquete"}
                 </span>
               </div>
 
@@ -1193,6 +1267,14 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
                             ariaLabel="Tipo de paquete que contiene"
                             options={availablePaqs.map(pq => ({ value: pq.id, label: pq.label }))}
                           />
+                          {(() => {
+                            const a = precioCajaAuto(pres, presentaciones)
+                            if (a == null) return null
+                            const paq = presentaciones.find(x => x.id === pres.contienePres)
+                            return pres.precioAuto !== false
+                              ? <span className="caja-auto">Precio = {pres.contieneN} × {fmtMoney(parseFloat(paq?.precio))} = <strong>{fmtMoney(a)}</strong> (automático)</span>
+                              : <span className="caja-auto manual">Puesto a mano · la suma da {fmtMoney(a)} <button type="button" className="btn btn-ghost btn-sm" onClick={() => usarPrecioCajaAuto(idx)}>Usar {fmtMoney(a)}</button></span>
+                          })()}
                           {pres.contieneN && pres.contienePres && pres.factor > 0 && (
                             <span style={{ fontSize: 10, color: "var(--ok)", fontWeight: 600 }}>
                               = {esGramoF
@@ -1225,7 +1307,9 @@ export default function ProductosPage({ addToast, user, sucursalActiva }) {
                                 checked={pres.mayoreo || false}
                                 onChange={() => toggleMayoreo(idx)}
                               />
-                              Precio mayoreo (clientes especiales)
+                              {(pres.nivel === "caja" || pres.nivel === "bulto")
+                                ? "Precio real de la caja (el que se cobra; la nota muestra el descuento)"
+                                : "Precio mayoreo (clientes especiales)"}
                             </label>
 
                             {pres.mayoreo && (

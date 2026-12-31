@@ -95,10 +95,10 @@ export default function SueldosPage({ addToast, user }) {
   }, [movimientos, pagos, activos.length, hoy])
 
   const TABS = [
-    { id: "nomina", label: "Nómina", icon: "money" },
+    { id: "nomina", label: "Pagos", icon: "money" },
     { id: "empleados", label: "Empleados", icon: "users" },
     { id: "movimientos", label: "Bonos y descuentos", icon: "sparkle" },
-    { id: "pagos", label: "Pagos", icon: "receipt" },
+    { id: "pagos", label: "Historial", icon: "receipt" },
     { id: "bitacora", label: "Bitácora", icon: "eye" },
   ]
 
@@ -505,7 +505,7 @@ function Empleados({ empleados, movimientos, pagos, hoy, por, addToast, cargar }
       </Modal>
 
       <MotivoModal open={!!baja} titulo={baja ? `¿Dar de baja a ${baja.nombre}?` : ""}
-        texto="La ficha no se borra: queda con su historial y se puede reactivar. Ya no aparece en la nómina."
+        texto="La ficha no se borra: queda con su historial y se puede reactivar. Ya no aparece en Pagos."
         boton="Dar de baja" placeholder="Motivo (renuncia, despido, fin de temporada…)"
         onClose={() => setBaja(null)} onConfirm={(m) => cambiarActivo(baja, false, m)} />
     </div>

@@ -1,3 +1,4 @@
+import { esCajaConPrecioReal, conPrecioRealCaja } from "../preciosCliente"
 import { useEffect, useRef, useState } from "react"
 import { useRejillaTeclado } from "../teclado"
 import Icon from "./Icon"
@@ -150,6 +151,8 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
             const insuficiente  = dispReal <= 0
             const precioPza     = p.factor > 0 ? p.precio / p.factor : null
             const mayoreoActivo = p.mayoreo && p.precioMayoreo > 0
+            // Caja con precio real: se cobra ese y el normal se ve tachado
+            const cajaReal      = esCajaConPrecioReal(p)
             const pctDesc       = mayoreoActivo
               ? Math.round((1 - p.precioMayoreo / p.precio) * 100) : 0
             const mayoreoPza    = (mayoreoActivo && p.factor > 0) ? p.precioMayoreo / p.factor : null
@@ -164,7 +167,7 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
                 {/* Precio normal */}
                 <button
                   aria-disabled={insuficiente || undefined}
-                  onClick={() => !insuficiente && onSelect(p)}
+                  onClick={() => !insuficiente && onSelect(cajaReal ? conPrecioRealCaja(p) : p)}
                   style={{
                     display: "flex", justifyContent: "space-between", alignItems: "center",
                     padding: "12px 14px", width: "100%", minHeight: 52,
@@ -190,13 +193,21 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
                       )}
                     </div>
                   </div>
+                  {cajaReal ? (
+                    <div className="pp-caja-real">
+                      <s>{fmtMoney(p.precio)}</s>
+                      <strong>{fmtMoney(p.precioMayoreo)}</strong>
+                      {p.precio > p.precioMayoreo && <small>ahorra {fmtMoney(p.precio - p.precioMayoreo)}</small>}
+                    </div>
+                  ) : (
                   <div style={{ fontFamily: "var(--font-mono)", fontWeight: 700, fontSize: 16, color: "var(--wine-700)" }}>
                     {p.precio > 0 ? fmtMoney(p.precio) : <span style={{ fontSize: 12, opacity: .5 }}>Sin precio</span>}
                   </div>
+                  )}
                 </button>
 
                 {/* Precio mayoreo */}
-                {mayoreoActivo && (
+                {mayoreoActivo && !cajaReal && (
                   <button
                     onClick={() => onSelect({ ...p, precio: p.precioMayoreo, presLabel: p.label + " (Mayoreo)", esMayoreo: true })}
                     style={{

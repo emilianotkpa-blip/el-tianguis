@@ -14,6 +14,7 @@ import InventariosPage from "./pages/Inventarios"
 import UtilidadesPage from "./pages/Utilidades"
 import TianguisIAPage from "./pages/TianguisIA"
 import ClientesPage from "./pages/Clientes"
+import CotizacionesPage from "./pages/Cotizaciones"
 import ReglasPage from "./pages/Reglas"
 import ProveedoresPage from "./pages/Proveedores"
 import DepositosPage from "./pages/Depositos"
@@ -240,6 +241,7 @@ const NAV = [
   { section: "Operación" },
   { id: "ventas",            label: "Ventas",           icon: "cart" },
   { id: "caja",              label: "Caja",             icon: "receipt",  rolMin: "cajero" },
+  { id: "cotizaciones",      label: "Cotizaciones",     icon: "clipboard" },
   { id: "productos",         label: "Productos",        icon: "box" },
   { id: "facturas",          label: "Facturas",         icon: "receipt",  rolMin: "gerente" },
   { id: "reglas",            label: "Reglas de precio", icon: "sparkle",  rolMin: "gerente" },
@@ -281,6 +283,7 @@ const PAGE_INFO = {
   equipo:            { title: "Equipo",            parent: "Administración" },
   sueldos:           { title: "Sueldos",           parent: "Administración" },
   caja:              { title: "Caja",              parent: "Operación" },
+  cotizaciones:      { title: "Cotizaciones",      parent: "Operación" },
   utilidades:        { title: "Utilidades",       parent: "Reportes" },
   ia:                { title: "Tianguis IA",      parent: "Inteligencia" },
   perfil:            { title: "Mi perfil",        parent: "Mi cuenta" },
@@ -484,7 +487,8 @@ function AppShell({ user, usuarioReal, verComo, onVerComo, onLogout, theme, setT
                                    ? <SueldosPage addToast={addToast} user={user} />
                                    : <SinPermiso />
       case "perfil":             return <PerfilPage addToast={addToast} user={user} />
-      case "clientes":           return <ClientesPage addToast={addToast} />
+      case "clientes":           return <ClientesPage addToast={addToast} user={user} />
+      case "cotizaciones":       return <CotizacionesPage addToast={addToast} user={user} sucursalActiva={sucursalParaOperar(user.sucursal)} />
       case "inventarios":        return <InventariosPage addToast={addToast} sucursalActiva={sucursalParaOperar(user.sucursal)} user={user} />
       // En "todas" la caja se puede revisar, pero no cobrar: sin sucursal llega null
       case "caja":               return <CajaPage addToast={addToast} sucursalActiva={esTodas(user.sucursal) ? null : user.sucursal} onElegirSucursal={onCambiarSucursalDirecto} user={user} estadoCaja={conCaja ? estadoCaja : null} onAbrirCaja={() => setAperturaVisible(true)} onIniciarCorte={iniciarCorteCaja} onVerCorte={() => minimizarCorte(false)} />

@@ -38,7 +38,7 @@ export function notasEnEspera(suc) {
 }
 
 // Guarda la nota y regresa la guardada. Sin productos no hay nada que guardar.
-export function ponerEnEspera({ cart, cliente, domicilio, sucursal, vendedor, origen }) {
+export function ponerEnEspera({ cart, cliente, domicilio, sucursal, vendedor, origen, etiqueta }) {
   if (!cart?.length) return null
   const n = {
     id: `E${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
@@ -48,6 +48,8 @@ export function ponerEnEspera({ cart, cliente, domicilio, sucursal, vendedor, or
     domicilio: domicilio ?? null,
     vendedor: vendedor ?? "",
     origen: origen ?? "",
+    // De dónde viene, para reconocerla (p. ej. "Cotización C-0003")
+    etiqueta: etiqueta ?? "",
     cart,
   }
   escribir([n, ...leerTodas()])

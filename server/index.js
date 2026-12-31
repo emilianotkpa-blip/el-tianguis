@@ -1360,6 +1360,7 @@ app.get("/api/catalogo", async (req, res) => {
         preciosActualizados,
         grupo: String(p.Grupo ?? "").trim(),
         unidadBase: unidadBaseValida(p[COL_UNIDAD_BASE]),
+        bascula: basculaValida(p[COL_BASCULA]),
         imagen: urlImagen(p),
       }
     }))
@@ -1426,6 +1427,7 @@ app.patch("/api/catalogo/:id", async (req, res) => {
     }
     await nocoPatch(T.productos, update)
     await guardarUnidadBase(update.Id, req.body.unidadBase)
+    await guardarBascula(update.Id, req.body.bascula)
     res.json({ ok: true })
   } catch (err) {
     res.status(500).json({ error: err.message })
@@ -1669,6 +1671,17 @@ async function guardarUnidadBase(id, v) {
   }
   await nocoPatch(T.productos, { Id: id, [COL_UNIDAD_BASE]: unidadBaseValida(v) })
 }
+// ¿Se pesa en la báscula al venderlo? "si", "no" o "" (lo normal: se pesa
+// todo lo que se cuenta en gramos y tiene precio por kilo).
+const COL_BASCULA = "Bascula"
+const basculaValida = (v) => (v === "si" || v === "no" ? v : "")
+async function guardarBascula(id, v) {
+  if (v === undefined) return
+  if (!(await asegurarColumna(T.productos, COL_BASCULA, "SingleLineText"))) {
+    throw new Error("No se pudo preparar la columna Bascula en NocoDB")
+  }
+  await nocoPatch(T.productos, { Id: id, [COL_BASCULA]: basculaValida(v) })
+}
 const nombreGrupo = (v) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, 80)
 const mismoGrupo = (a, b) => nombreGrupo(a).toLowerCase() === nombreGrupo(b).toLowerCase() && nombreGrupo(a) !== ""
 const miembrosDe = async (grupo) => soloActivos(await nocoGet(T.productos)).filter(p => mismoGrupo(p[COL_GRUPO], grupo))
@@ -1845,6 +1858,7 @@ app.post("/api/catalogo", async (req, res) => {
       await nocoPatch(T.productos, { Id: prod.Id, [COL_GRUPO]: nombreGrupo(req.body.grupo) })
     }
     await guardarUnidadBase(prod.Id, req.body.unidadBase)
+    await guardarBascula(prod.Id, req.body.bascula)
 
     const stockRow = await nocoPost(T.stock, {
       Descripcion: nombre,
@@ -2538,6 +2552,36 @@ app.post("/api/clientes", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+// Precios especiales de un cliente: por producto y presentación. Cuando el
+// cliente está en la nota (Ventas, Venta rápida, Cotizaciones) esos productos
+// salen a su precio y la nota muestra cuánto vale normalmente.
+const COL_PRECIOS_CLIENTE = "PreciosEspeciales"
+function limpiaPreciosCliente(lista) {
+  const txt = (v, n) => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, n)
+  const vistos = new Set()
+  return (Array.isArray(lista) ? lista : []).map(r => ({
+    sku: txt(r?.sku, 12), presId: txt(r?.presId, 40) || "base", presLabel: txt(r?.presLabel, 60),
+    nombre: txt(r?.nombre, 120), precio: dinero(r?.precio), precioNormal: dinero(r?.precioNormal),
+    nota: txt(r?.nota, 140), fecha: txt(r?.fecha, 10) || fechaNegocio(), por: txt(r?.por, 60),
+  })).filter(r => {
+    const k = r.sku + "|" + r.presId
+    if (!r.sku || !(r.precio > 0) || vistos.has(k)) return false
+    vistos.add(k); return true
+  }).slice(0, 300)
+}
+app.put("/api/clientes/:id/precios", exigeNivel("gerente"), async (req, res) => {
+  const id = parseInt(req.params.id, 10)
+  if (!id) return res.status(400).json({ error: "Cliente no válido" })
+  try {
+    if (!(await asegurarColumna(T.clientes, COL_PRECIOS_CLIENTE, "LongText"))) {
+      return res.status(500).json({ error: "No se pudo preparar la columna PreciosEspeciales en NocoDB" })
+    }
+    const precios = limpiaPreciosCliente(req.body?.precios)
+    await nocoPatch(T.clientes, { Id: id, [COL_PRECIOS_CLIENTE]: JSON.stringify(precios) })
+    res.json({ ok: true, precios })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
 app.patch("/api/clientes/:id", async (req, res) => {
   try {
     await nocoPatch(T.clientes, { Id: parseInt(req.params.id), ...req.body })
@@ -2816,7 +2860,7 @@ async function campoDomicilio(domicilio, siempre = false) {
   if (!(await asegurarColumna(T.ventas, "Domicilio", "LongText"))) return {}
   return { Domicilio: d ? JSON.stringify(d) : null }
 }
-async function pedidoDesdeNota(nota, dom, sucCobro, sucSurte) {
+async function pedidoDesdeNota(nota, dom, sucCobro, sucSurte, extra = {}) {
   if (!T.pedidosClientes || !nota?.Folio) return null
   const ya = await nocoGet(T.pedidosClientes, `&where=(Folio,eq,${nota.Folio})&limit=1`)
   if (ya.length) return ya[0]
@@ -2831,7 +2875,7 @@ async function pedidoDesdeNota(nota, dom, sucCobro, sucSurte) {
     Items_JSON: JSON.stringify(items),
     Observaciones: [dom.direccion && `Entregar en: ${dom.direccion}`, dom.notas].filter(Boolean).join(" · "),
     Meta_JSON: JSON.stringify({ ts_creado: Date.now(), nota_id: nota.Id, nota_folio: nota.Folio,
-      cobrada_en: normalizaSucursal(sucCobro), pagado: true, desde_venta: true, ...(dom.horaEntrega ? { hora_entrega: dom.horaEntrega } : {}) }),
+      cobrada_en: normalizaSucursal(sucCobro), pagado: true, desde_venta: true, ...extra, ...(dom.horaEntrega ? { hora_entrega: dom.horaEntrega } : {}) }),
   })
   return r
 }
@@ -2890,8 +2934,11 @@ app.post("/api/notas", exigeSucursal(), async (req, res) => {
 // Listar notas en caja (estado en_caja)
 app.get("/api/caja", async (req, res) => {
   try {
-    const notas = await nocoGet(T.ventas, "&where=(EstadoNota,eq,en_caja)&sort=-Fecha")
-    res.json(notas)
+    const [notas, llevadas] = await Promise.all([
+      nocoGet(T.ventas, "&where=(EstadoNota,eq,en_caja)&sort=-Fecha"),
+      nocoGet(T.ventas, "&where=(EstadoNota,eq,por_cobrar)&sort=-Fecha"),
+    ])
+    res.json([...notas, ...llevadas.map(n => ({ ...n, PorCobrar: jsonDe(n[COL_POR_COBRAR], {}) }))])
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
@@ -3017,6 +3064,12 @@ app.get("/api/caja/:folio", async (req, res) => {
 app.patch("/api/caja/:id/editar", async (req, res) => {
   const { items, subtotal, iva, total, pagos } = req.body
   try {
+    const [actual] = await nocoGet(T.ventas, `&where=(Id,eq,${parseInt(req.params.id)})&limit=1`)
+    if (actual && actual.EstadoNota !== "en_caja" && actual.EstadoNota !== "borrador") {
+      return res.status(409).json({ error: actual.EstadoNota === "por_cobrar"
+        ? "Esta mercancía ya salió: no se edita. Si cambió algo, cancélala (regresa el inventario) y haz otra"
+        : "Esta nota ya no está en caja" })
+    }
     await nocoPatch(T.ventas, {
       Id: parseInt(req.params.id),
       Items_JSON: JSON.stringify(items ?? []),
@@ -3035,6 +3088,11 @@ app.patch("/api/caja/:id/cobrar", exigeSucursal(), async (req, res) => {
     const notas = await nocoGet(T.ventas, `&where=(Id,eq,${parseInt(req.params.id)})`)
     if (!notas.length) return res.status(404).json({ error: "Nota no encontrada" })
     const nota  = notas[0]
+    // Cobrar dos veces la misma nota descontaba el inventario dos veces
+    if (nota.EstadoNota === "pagada") return res.status(409).json({ error: `${nota.Folio} ya está cobrada` })
+    if (nota.EstadoNota === "cancelada") return res.status(409).json({ error: `${nota.Folio} está cancelada` })
+    // "Se lo llevó, paga después": la mercancía ya salió y ya se descontó
+    if (nota.EstadoNota === "por_cobrar") return cobrarLlevada(req, res, nota)
     const items = JSON.parse(nota.Items_JSON || "[]")
     const suc   = (sucursal ?? nota.Sucursal ?? "centro").toLowerCase()
     // "Sale de": se cobra aquí (el dinero entra a esta caja) pero la mercancía
@@ -4191,6 +4249,342 @@ app.get("/api/sueldos/bitacora", exigeDireccionSueldos, async (req, res) => {
   } catch (err) { fallaSueldos(res, err) }
 })
 
+// ── Se lo lleva y paga después ─────────────────────────
+// Un cliente se lleva la mercancía y trae el dinero luego (p. ej. Omnilimpia).
+// La nota pasa a "por_cobrar": el inventario se descuenta en ese momento (la
+// mercancía ya salió) y la nota se queda en la cola de Caja, marcada, hasta
+// que se cobre. Al cobrarla ya no se vuelve a descontar. Si no paga y regresa
+// la mercancía, se cancela y el inventario vuelve.
+const COL_POR_COBRAR = "PorCobrar"
+app.patch("/api/caja/:id/llevar", exigeNivel("vendedor"), exigeSucursal(), async (req, res) => {
+  const id = parseInt(req.params.id, 10)
+  const { sucursal, forzar, forzadoPor, surte } = req.body ?? {}
+  try {
+    const [nota] = await nocoGet(T.ventas, `&where=(Id,eq,${id})&limit=1`)
+    if (!nota) return res.status(404).json({ error: "Nota no encontrada" })
+    if (nota.EstadoNota !== "en_caja" && nota.EstadoNota !== "borrador") {
+      return res.status(409).json({ error: nota.EstadoNota === "por_cobrar" ? `${nota.Folio} ya está como llevada` : `${nota.Folio} ya no está esperando cobro` })
+    }
+    const quien = texto(req.body?.quien, 80) || (nota.Cliente !== "Mostrador" ? nota.Cliente : "")
+    if (!quien) return res.status(400).json({ error: "¿Quién se la lleva? La nota queda a su nombre hasta que pague" })
+    if (!(await asegurarColumna(T.ventas, COL_POR_COBRAR, "LongText"))) return res.status(500).json({ error: "No se pudo preparar la columna PorCobrar en NocoDB" })
+    const items = jsonDe(nota.Items_JSON, [])
+    const suc = normalizaSucursal(sucursal ?? nota.Sucursal) || "centro"
+    const dom = limpiaDomicilio(jsonDe(nota.Domicilio, null))
+    const sucSurte = normalizaSucursal(surte) || dom?.surte || suc
+    const campo = columnaSucursal(sucSurte)
+    const productos = items.filter(i => i && i.tipo !== "descuento" && !esLibre(i))
+    const faltan = await faltantesDe(productos, campo)
+    if (faltan.length && !forzar) return res.status(409).json({ error: "No alcanza el stock", faltantes: faltan })
+    const marca = faltan.length
+      ? `[Sin stock, entregado por ${forzadoPor || "sin identificar"}: ` + faltan.map(x => `${x.nombre} pedía ${x.pide}, había ${x.hay}`).join("; ") + "]"
+      : ""
+    const info = {
+      desde: new Date().toISOString(), fecha: fechaNegocio(), hora: horaNegocio(), por: quienEsCaja(req).nombre,
+      quien, sucursal: suc, surte: sucSurte, compromiso: texto(req.body?.compromiso, 140),
+    }
+    // Primero el estado: si algo falla a la mitad, reintentar no descuenta dos veces
+    const otra = sucSurte !== suc && await asegurarColumna(T.ventas, "SurteDesde", "SingleLineText")
+    await nocoPatch(T.ventas, {
+      Id: id, EstadoNota: "por_cobrar", Estado: "por_cobrar", Cliente: quien, [COL_POR_COBRAR]: JSON.stringify(info),
+      ...(otra ? { SurteDesde: sucSurte } : {}),
+      ...(marca ? { Observaciones: [nota.Observaciones, marca].filter(Boolean).join(" ") } : {}),
+    })
+    for (const item of productos) await descontarNiveles(item, campo)
+    let pedido = null
+    if (dom) {
+      try { pedido = Boolean(await pedidoDesdeNota({ ...nota, Cliente: quien }, dom, suc, sucSurte, { pagado: false, por_cobrar: true })) }
+      catch (e) { console.warn("No se creó el pedido del cliente:", e.message); pedido = false }
+    }
+    res.json({ ok: true, folio: nota.Folio, faltantes: faltan, ...(dom ? { pedido } : {}) })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+async function cobrarLlevada(req, res, nota) {
+  const { pagos } = req.body ?? {}
+  try {
+    const vales = (Array.isArray(pagos) ? pagos : []).filter(p => String(p?.metodo) === "Vale")
+    const usoVales = []
+    for (const p of vales) {
+      const r = await revisarVale(p.vale, Number(p.monto) || 0)
+      if (r.error) return res.status(400).json({ error: r.error })
+      usoVales.push(r)
+    }
+    const info = jsonDe(nota[COL_POR_COBRAR], {})
+    await nocoPatch(T.ventas, {
+      Id: nota.Id, EstadoNota: "pagada", Estado: "pagada",
+      Pagos_JSON: JSON.stringify(pagos ?? []), MetodoPago: pagos?.[0]?.metodo ?? nota.MetodoPago,
+      FechaPago: new Date().toISOString(),
+      [COL_POR_COBRAR]: JSON.stringify({ ...info, cobrada: new Date().toISOString(), cobradaPor: quienEsCaja(req).nombre, cobradaEn: normalizaSucursal(req.body?.sucursal) || "" }),
+    })
+    for (const u of usoVales) await marcarValeUsado(u, nota.Folio)
+    if (T.pedidosClientes && nota.Folio) {
+      const [pc] = await nocoGet(T.pedidosClientes, `&where=(Folio,eq,${nota.Folio})&limit=1`).catch(() => [])
+      if (pc) await nocoPatch(T.pedidosClientes, { Id: pc.Id, Meta_JSON: JSON.stringify({ ...jsonDe(pc.Meta_JSON, {}), pagado: true, por_cobrar: false }) }).catch(() => {})
+    }
+    res.json({ ok: true, faltantes: [], llevada: true })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+}
+
+// ── Préstamos ──────────────────────────────────────────
+// Dinero que se le presta a un empleado o a alguien de fuera. Si sale del
+// cajón queda como gasto "Préstamo" (el corte lo descuenta) y el préstamo se
+// queda pendiente hasta que lo paguen. Los abonos pueden entrar a la caja
+// (cuentan como efectivo que regresa al cajón), descontarse del sueldo (se
+// manda como adelanto a Sueldos) o pagarse por fuera. Nada se borra.
+Object.assign(TABLAS_CAJA, {
+  prestamos: {
+    titulo: "Prestamos", env: "NOCO_TABLE_PRESTAMOS",
+    columnas: [
+      ["Folio", "SingleLineText"], ["Fecha", "SingleLineText"], ["Hora", "SingleLineText"], ["Sucursal", "SingleLineText"],
+      ["Persona", "SingleLineText"], ["TipoPersona", "SingleLineText"], ["EmpleadoId", "Number"],
+      ["Monto", "Decimal"], ["Motivo", "SingleLineText"], ["Compromiso", "SingleLineText"],
+      ["SalioDeCaja", "Checkbox"], ["GastoId", "Number"], ["Abonos", "LongText"], ["Estado", "SingleLineText"],
+      ["AnuladoPor", "SingleLineText"], ["MotivoAnulado", "SingleLineText"], ["Por", "SingleLineText"], ["PorEmail", "SingleLineText"],
+    ],
+  },
+  cotizaciones: {
+    titulo: "Cotizaciones", env: "NOCO_TABLE_COTIZACIONES",
+    columnas: [
+      ["Folio", "SingleLineText"], ["Fecha", "SingleLineText"], ["Hora", "SingleLineText"], ["Vigencia", "SingleLineText"],
+      ["Cliente", "SingleLineText"], ["ClienteId", "Number"], ["Telefono", "SingleLineText"], ["Sucursal", "SingleLineText"],
+      ["Items", "LongText"], ["Total", "Decimal"], ["Notas", "LongText"], ["Estado", "SingleLineText"],
+      ["ConvertidaEn", "SingleLineText"], ["ConvertidaPor", "SingleLineText"], ["Por", "SingleLineText"], ["PorEmail", "SingleLineText"],
+    ],
+  },
+})
+
+const prestamoPublico = (p) => {
+  const abonos = jsonDe(p.Abonos, [])
+  const lista = Array.isArray(abonos) ? abonos : []
+  const pagado = dinero(lista.filter(a => !a.anulado).reduce((s, a) => s + (Number(a.monto) || 0), 0))
+  const monto = dinero(p.Monto)
+  return {
+    id: p.Id, folio: p.Folio || `P-${String(p.Id).padStart(4, "0")}`, fecha: p.Fecha, hora: p.Hora, sucursal: p.Sucursal,
+    persona: p.Persona ?? "", tipoPersona: p.TipoPersona === "empleado" ? "empleado" : "tercero", empleadoId: Number(p.EmpleadoId) || null,
+    monto, motivo: p.Motivo ?? "", compromiso: p.Compromiso ?? "", salioDeCaja: !!p.SalioDeCaja, gastoId: Number(p.GastoId) || null,
+    abonos: lista, pagado, saldo: dinero(Math.max(0, monto - pagado)),
+    estado: p.Estado === "anulado" ? "anulado" : (monto - pagado <= 0.005 ? "pagado" : "pendiente"),
+    anuladoPor: p.AnuladoPor ?? "", motivoAnulado: p.MotivoAnulado ?? "", por: p.Por ?? "",
+  }
+}
+async function gastoDeCaja(sucursal, concepto, detalle, monto, quien) {
+  const tg = await tablaCaja("gastos")
+  const turno = await turnoActual(sucursal)
+  const g = await nocoPost(tg, {
+    TurnoId: turno?.Id ?? null, Sucursal: sucursal, Fecha: fechaNegocio(), Hora: new Date().toISOString(),
+    Concepto: concepto, Detalle: detalle, Monto: monto, Por: quien.nombre, PorEmail: quien.email, Anulado: false,
+  })
+  return g.Id
+}
+
+app.get("/api/prestamos", exigeNivel("cajero"), async (req, res) => {
+  try {
+    const id = await tablaCaja("prestamos")
+    const lista = (await nocoGet(id)).map(prestamoPublico).sort((a, b) => String(b.fecha + b.hora).localeCompare(String(a.fecha + a.hora)))
+    res.json(req.query.estado === "todos" ? lista : lista.filter(p => p.estado === "pendiente"))
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// A quién se le puede prestar: los empleados con ficha en Sueldos (para poder
+// descontárselo de su pago) y las personas a las que ya se les prestó.
+app.get("/api/prestamos/personas", exigeNivel("cajero"), async (req, res) => {
+  try {
+    const [te, tp] = await Promise.all([tablaCaja("sueldos"), tablaCaja("prestamos")])
+    const [emps, prest] = await Promise.all([nocoGet(te), nocoGet(tp)])
+    const empleados = emps.filter(e => e.Activo !== false).map(e => ({ id: e.Id, nombre: e.Nombre, puesto: e.Puesto ?? "" }))
+    const terceros = [...new Set(prest.filter(p => p.TipoPersona !== "empleado").map(p => p.Persona).filter(Boolean))]
+    res.json({ empleados, terceros })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.post("/api/prestamos", exigeNivel("cajero"), exigeSucursal(), async (req, res) => {
+  const b = req.body ?? {}
+  const sucursal = sucursalDe(req)
+  const monto = dinero(b.monto)
+  const persona = texto(b.persona, 80)
+  const tipoPersona = b.tipoPersona === "empleado" ? "empleado" : "tercero"
+  if (!sucursal) return res.status(400).json({ error: "Elige la sucursal" })
+  if (persona.length < 2) return res.status(400).json({ error: "¿A quién se le presta?" })
+  if (!(monto > 0)) return res.status(400).json({ error: "El monto tiene que ser mayor a 0" })
+  if (monto > 50000) return res.status(400).json({ error: "Ese monto parece un error; revísalo" })
+  try {
+    const id = await tablaCaja("prestamos")
+    const quien = quienEsCaja(req)
+    let empleadoId = null
+    if (tipoPersona === "empleado" && b.empleadoId) {
+      const [e] = await nocoGet(await tablaCaja("sueldos"), `&where=(Id,eq,${parseInt(b.empleadoId, 10)})`)
+      if (!e) return res.status(404).json({ error: "No encontré a ese empleado en Sueldos" })
+      empleadoId = e.Id
+    }
+    const salio = b.salioDeCaja !== false
+    const r = await nocoPost(id, {
+      Fecha: fechaNegocio(), Hora: horaNegocio(), Sucursal: sucursal, Persona: persona, TipoPersona: tipoPersona,
+      EmpleadoId: empleadoId, Monto: monto, Motivo: texto(b.motivo, 140), Compromiso: esFecha(b.compromiso) ? b.compromiso : "",
+      SalioDeCaja: salio, Abonos: "[]", Estado: "pendiente", Por: quien.nombre, PorEmail: quien.email,
+    })
+    const folio = `P-${String(r.Id).padStart(4, "0")}`
+    const gastoId = salio ? await gastoDeCaja(sucursal, "Préstamo", `${persona} · ${folio}`, monto, quien) : null
+    await nocoPatch(id, { Id: r.Id, Folio: folio, ...(gastoId ? { GastoId: gastoId } : {}) })
+    const [p] = await nocoGet(id, `&where=(Id,eq,${r.Id})`)
+    res.json({ ok: true, prestamo: prestamoPublico(p) })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// Abono: caja (el efectivo regresa al cajón: queda como gasto en negativo, así
+// el corte lo suma), nómina (adelanto en Sueldos, se descuenta en su próximo
+// pago) o fuera (transferencia, se lo pagó a dirección…).
+app.post("/api/prestamos/:id/abono", exigeNivel("cajero"), async (req, res) => {
+  const b = req.body ?? {}
+  const como = ["caja", "nomina", "fuera"].includes(b.como) ? b.como : "caja"
+  const monto = dinero(b.monto)
+  try {
+    const id = await tablaCaja("prestamos")
+    const [fila] = await nocoGet(id, `&where=(Id,eq,${parseInt(req.params.id, 10)})`)
+    if (!fila) return res.status(404).json({ error: "No encontré ese préstamo" })
+    const p = prestamoPublico(fila)
+    if (p.estado !== "pendiente") return res.status(409).json({ error: `${p.folio} ya está ${p.estado}` })
+    if (!(monto > 0)) return res.status(400).json({ error: "El abono tiene que ser mayor a 0" })
+    if (monto > p.saldo + 0.005) return res.status(400).json({ error: `Solo debe ${pesos(p.saldo)}` })
+    const quien = quienEsCaja(req)
+    const abono = { fecha: fechaNegocio(), hora: horaNegocio(), monto, como, por: quien.nombre, nota: texto(b.nota, 140) }
+    if (como === "caja") {
+      const suc = sucursalDe(req)
+      if (!suc) return res.status(400).json({ error: "¿A qué caja entra el dinero?" })
+      abono.sucursal = suc
+      abono.gastoId = await gastoDeCaja(suc, "Abono de préstamo", `${p.persona} · ${p.folio}`, -monto, quien)
+    } else if (como === "nomina") {
+      if (!p.empleadoId) return res.status(400).json({ error: "Este préstamo no está ligado a un empleado de Sueldos" })
+      const tm = await tablaCaja("movsSueldo")
+      const [e] = await nocoGet(await tablaCaja("sueldos"), `&where=(Id,eq,${p.empleadoId})`)
+      const m = await nocoPost(tm, {
+        EmpleadoId: p.empleadoId, Empleado: e?.Nombre ?? p.persona, Tipo: "adelanto", Concepto: `Préstamo ${p.folio}`,
+        Monto: monto, Fecha: fechaNegocio(), PagoId: 0, Anulado: false, Por: quien.nombre, PorEmail: quien.email,
+      })
+      abono.movimientoId = m.Id
+      await anotarSueldos(req, { accion: "movimiento", empleado: e ?? { Id: p.empleadoId, Nombre: p.persona },
+        resumen: `Préstamo ${p.folio}: ${pesos(monto)} a descontar en su próximo pago`, despues: { tipo: "adelanto", monto, prestamo: p.folio } }).catch(() => {})
+    }
+    const abonos = [...p.abonos, abono]
+    const pagado = abonos.reduce((s, a) => s + (a.anulado ? 0 : Number(a.monto) || 0), 0)
+    await nocoPatch(id, { Id: p.id, Abonos: JSON.stringify(abonos), Estado: p.monto - pagado <= 0.005 ? "pagado" : "pendiente" })
+    const [hecho] = await nocoGet(id, `&where=(Id,eq,${p.id})`)
+    res.json({ ok: true, prestamo: prestamoPublico(hecho) })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.patch("/api/prestamos/:id/anular", exigeNivel("gerente"), async (req, res) => {
+  const motivo = texto(req.body?.motivo, 140)
+  if (motivo.length < 3) return res.status(400).json({ error: "Escribe por qué se anula" })
+  try {
+    const id = await tablaCaja("prestamos")
+    const [fila] = await nocoGet(id, `&where=(Id,eq,${parseInt(req.params.id, 10)})`)
+    if (!fila) return res.status(404).json({ error: "No encontré ese préstamo" })
+    const p = prestamoPublico(fila)
+    if (p.estado === "anulado") return res.json({ ok: true })
+    const tg = await tablaCaja("gastos")
+    const quien = quienEsCaja(req)
+    for (const gid of [p.gastoId, ...p.abonos.map(a => a.gastoId)].filter(Boolean)) {
+      await nocoPatch(tg, { Id: gid, Anulado: true, AnuladoPor: quien.nombre }).catch(() => {})
+    }
+    const tm = await tablaCaja("movsSueldo")
+    for (const a of p.abonos.filter(a => a.movimientoId)) {
+      const [m] = await nocoGet(tm, `&where=(Id,eq,${a.movimientoId})`)
+      if (m && !Number(m.PagoId)) await nocoPatch(tm, { Id: m.Id, Anulado: true, AnuladoPor: quien.nombre, MotivoAnulado: `Préstamo ${p.folio} anulado` })
+    }
+    await nocoPatch(id, { Id: p.id, Estado: "anulado", AnuladoPor: quien.nombre, MotivoAnulado: motivo })
+    res.json({ ok: true })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+// ── Cotizaciones ───────────────────────────────────────
+// Lo que se le cotiza a un cliente (o a alguien nuevo, que puede quedar como
+// cliente). Se guarda con los precios del momento y se puede pasar a una nota
+// en espera de Ventas o Venta rápida para cobrarla.
+const ESTADOS_COT = ["abierta", "convertida", "cancelada"]
+function limpiaItemsCot(items) {
+  return (Array.isArray(items) ? items : []).slice(0, 200).map(it => ({
+    key: texto(it?.key, 80), sku: texto(it?.sku, 20), name: texto(it?.name, 160), tipo: it?.tipo === "libre" ? "libre" : undefined,
+    presId: texto(it?.presId, 40), presLabel: texto(it?.presLabel, 60),
+    precio: dinero(it?.precio), factor: Number(it?.factor) || 1, nivel: texto(it?.nivel, 12) || "pieza",
+    precioRef: it?.precioRef != null ? dinero(it.precioRef) : null, facturable: it?.facturable !== false,
+    esMayoreo: !!it?.esMayoreo, precioCliente: !!it?.precioCliente, precioLista: it?.precioLista != null ? dinero(it.precioLista) : undefined,
+    qty: Math.max(1, Math.round(Number(it?.qty) || 1)),
+  })).filter(it => it.name && it.precio >= 0)
+}
+const cotPublica = (c) => ({
+  id: c.Id, folio: c.Folio || `C-${String(c.Id).padStart(4, "0")}`, fecha: c.Fecha, hora: c.Hora, vigencia: c.Vigencia ?? "",
+  cliente: c.Cliente ?? "", clienteId: Number(c.ClienteId) || null, telefono: c.Telefono ?? "", sucursal: c.Sucursal ?? "",
+  items: (() => { const v = jsonDe(c.Items, []); return Array.isArray(v) ? v : [] })(), total: dinero(c.Total),
+  notas: c.Notas ?? "", estado: ESTADOS_COT.includes(c.Estado) ? c.Estado : "abierta",
+  convertidaEn: c.ConvertidaEn ?? "", convertidaPor: c.ConvertidaPor ?? "", por: c.Por ?? "",
+})
+const totalCot = (items) => dinero(items.reduce((s, it) => s + it.precio * it.qty, 0))
+
+app.get("/api/cotizaciones", exigeNivel("vendedor"), async (req, res) => {
+  try {
+    const id = await tablaCaja("cotizaciones")
+    res.json((await nocoGet(id)).map(cotPublica).sort((a, b) => b.id - a.id))
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.post("/api/cotizaciones", exigeNivel("vendedor"), async (req, res) => {
+  const b = req.body ?? {}
+  const cliente = texto(b.cliente, 120)
+  const items = limpiaItemsCot(b.items)
+  if (cliente.length < 2) return res.status(400).json({ error: "¿Para quién es la cotización?" })
+  if (!items.length) return res.status(400).json({ error: "Agrega al menos un producto" })
+  try {
+    const id = await tablaCaja("cotizaciones")
+    const quien = quienEsCaja(req)
+    const r = await nocoPost(id, {
+      Fecha: fechaNegocio(), Hora: horaNegocio(), Vigencia: esFecha(b.vigencia) ? b.vigencia : "",
+      Cliente: cliente, ClienteId: Number(b.clienteId) || null, Telefono: texto(b.telefono, 30),
+      Sucursal: normalizaSucursal(b.sucursal) || "", Items: JSON.stringify(items), Total: totalCot(items),
+      Notas: String(b.notas ?? "").trim().slice(0, 1000), Estado: "abierta", Por: quien.nombre, PorEmail: quien.email,
+    })
+    const folio = `C-${String(r.Id).padStart(4, "0")}`
+    await nocoPatch(id, { Id: r.Id, Folio: folio })
+    const [c] = await nocoGet(id, `&where=(Id,eq,${r.Id})`)
+    res.json({ ok: true, cotizacion: cotPublica(c) })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
+app.patch("/api/cotizaciones/:id", exigeNivel("vendedor"), async (req, res) => {
+  const b = req.body ?? {}
+  try {
+    const id = await tablaCaja("cotizaciones")
+    const [c] = await nocoGet(id, `&where=(Id,eq,${parseInt(req.params.id, 10)})`)
+    if (!c) return res.status(404).json({ error: "No encontré esa cotización" })
+    const actual = cotPublica(c)
+    const cambio = { Id: c.Id }
+    if (b.items !== undefined || b.cliente !== undefined) {
+      if (actual.estado !== "abierta") return res.status(409).json({ error: `La ${actual.folio} ya está ${actual.estado}: no se edita` })
+      if (b.items !== undefined) {
+        const items = limpiaItemsCot(b.items)
+        if (!items.length) return res.status(400).json({ error: "Agrega al menos un producto" })
+        cambio.Items = JSON.stringify(items); cambio.Total = totalCot(items)
+      }
+      if (b.cliente !== undefined) {
+        if (texto(b.cliente, 120).length < 2) return res.status(400).json({ error: "¿Para quién es la cotización?" })
+        cambio.Cliente = texto(b.cliente, 120)
+      }
+    }
+    if (b.clienteId !== undefined) cambio.ClienteId = Number(b.clienteId) || null
+    if (b.telefono !== undefined) cambio.Telefono = texto(b.telefono, 30)
+    if (b.vigencia !== undefined) cambio.Vigencia = esFecha(b.vigencia) ? b.vigencia : ""
+    if (b.notas !== undefined) cambio.Notas = String(b.notas ?? "").trim().slice(0, 1000)
+    if (b.estado !== undefined) {
+      if (!ESTADOS_COT.includes(b.estado)) return res.status(400).json({ error: "Estado no válido" })
+      cambio.Estado = b.estado
+      if (b.estado === "convertida") { cambio.ConvertidaEn = `${fechaNegocio()} ${horaNegocio()}`; cambio.ConvertidaPor = quienEsCaja(req).nombre }
+    }
+    await nocoPatch(id, cambio)
+    const [hecho] = await nocoGet(id, `&where=(Id,eq,${c.Id})`)
+    res.json({ ok: true, cotizacion: cotPublica(hecho) })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
 // Imprimir folio ESC/POS
 app.post("/api/print/folio", async (req, res) => {
   const { folio, printerName: bodyPrinter } = req.body
@@ -4218,7 +4612,7 @@ app.patch("/api/caja/:id/cancelar", async (req, res) => {
     const [n] = await nocoGet(T.ventas, `&where=(Id,eq,${id})&limit=1`)
     if (!n) return res.status(404).json({ error: "Nota no encontrada" })
     if (n.EstadoNota === "cancelada") return res.json({ ok: true, yaEstaba: true, regresado: 0 })
-    const pagada = n.EstadoNota === "pagada"
+    const pagada = n.EstadoNota === "pagada" || n.EstadoNota === "por_cobrar"
     if (pagada && req.usuario && nivelDe(req.usuario.rol) < NIVEL_ROL.gerente) {
       return res.status(403).json({ error: "Una nota cobrada solo la cancela gerencia o dirección" })
     }
@@ -4227,6 +4621,7 @@ app.patch("/api/caja/:id/cancelar", async (req, res) => {
     const quien = quienEsCaja(req)
     const motivo = String(req.body?.motivo ?? "").replace(/\s+/g, " ").trim().slice(0, 200)
     await nocoPatch(T.ventas, { Id: id, EstadoNota: "cancelada", Estado: "cancelada",
+      ...(n.EstadoNota === "por_cobrar" ? { [COL_POR_COBRAR]: JSON.stringify({ ...jsonDe(n[COL_POR_COBRAR], {}), cancelada: new Date().toISOString() }) } : {}),
       ...(pagada ? { Observaciones: [n.Observaciones, `[Cancelada ${fechaNegocio()} ${horaNegocio()} por ${quien.nombre}${motivo ? ": " + motivo : ""}; inventario regresado]`].filter(Boolean).join(" ") } : {}) })
     let regresado = 0
     if (pagada) {

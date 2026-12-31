@@ -38,6 +38,7 @@ export function FilaEspera({ nota, onRetomar, onDescartar, compacta }) {
           <span className="ne-sub">
             {piezasDe(nota.cart)} arts. · {cuando(nota.creada)}{nota.vendedor ? ` · ${nota.vendedor}` : ""}
             {nota.domicilio ? " · se le lleva" : ""}
+            {nota.etiqueta ? ` · ${nota.etiqueta}` : ""}
           </span>
         </span>
         <span className="ne-total">{fmtMoney(totalDe(nota.cart))}</span>

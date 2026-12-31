@@ -17,7 +17,7 @@ const presVisible = (it) => {
   return l
 }
 
-export default function NotaImpresa({ folio, fecha, hora, cliente, vendedor, sucursal, items, pagos, totals, cambio, reimpresion }) {
+export default function NotaImpresa({ folio, fecha, hora, cliente, vendedor, sucursal, items, pagos, totals, cambio, reimpresion, porCobrar, titulo, pie }) {
   // Lo que el cliente se ahorró: por llevar paquete o caja en lugar de piezas
   // sueltas, más lo que le quitaron las reglas de precio. Solo se presume si
   // de verdad hubo ahorro; un "$0.00" en el ticket se ve peor que nada.
@@ -55,6 +55,7 @@ export default function NotaImpresa({ folio, fecha, hora, cliente, vendedor, suc
         <span><strong>Folio:</strong> {folio}</span>
         <span><strong>Fecha:</strong> {fmtFecha(fecha)}{hora ? ` · ${hora}` : ""}</span>
       </div>
+      {titulo && <div className="nota-reimpresion">{titulo}</div>}
       {reimpresion && <div className="nota-reimpresion">REIMPRESIÓN · {reimpresion}</div>}
       <div style={{ fontSize: 8, marginBottom: 3 }}>
         <strong>Cliente:</strong> {cliente ?? "Mostrador"}{vendedor ? `  ·  Vendedor: ${vendedor}` : ""}
@@ -133,11 +134,15 @@ export default function NotaImpresa({ folio, fecha, hora, cliente, vendedor, suc
         </div>
       )}
 
+      {porCobrar && (
+        <div className="nota-por-cobrar">PENDIENTE DE PAGO{porCobrar !== true ? " · " + porCobrar : ""}</div>
+      )}
+
       {ahorro > 0 && (
         <div className="nota-ahorro">¡Usted ahorró {fmtMoney(ahorro)} en esta compra!</div>
       )}
 
-      <div className="nota-pie">¡Gracias por su compra!</div>
+      <div className="nota-pie">{pie ?? "¡Gracias por su compra!"}</div>
     </div>
   )
 }

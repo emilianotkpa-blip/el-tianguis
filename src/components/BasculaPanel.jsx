@@ -14,8 +14,9 @@ export const precioGramo = (p) => {
   return conFactor ? conFactor.precio / conFactor.factor : 0
 }
 
-// Se pesa todo lo que se lleva en gramos y tiene precio por peso
-export const sePesa = (p) => p?.unidadBase === "gramo" && precioGramo(p) > 0
+// Se pesa todo lo que se lleva en gramos y tiene precio por peso, salvo que en
+// Productos se haya dicho que ese producto no se pesa (Báscula: No se pesa)
+export const sePesa = (p) => p?.bascula !== "no" && p?.unidadBase === "gramo" && precioGramo(p) > 0
 
 // ── Báscula dentro de Ventas y Venta rápida ─────────────
 // Se abre sobre la columna de productos (la nota sigue a la vista). Con la

@@ -11,7 +11,8 @@ import GastosCaja from "../components/GastosCaja"
 import BitacoraCaja from "../components/BitacoraCaja"
 import HistorialVentas from "../components/HistorialVentas"
 import { puedeVer } from "../../shared/roles"
-import { getCaja, getCajaPorFolio, editarNotaCaja, cobrarNota, cancelarNota, getCatalogo } from "../api"
+import { getCaja, getCajaPorFolio, editarNotaCaja, cobrarNota, cancelarNota, getCatalogo, llevarNota } from "../api"
+import LlevarModal from "../components/LlevarModal"
 import { fmtMoney, todayISO, horaLocal, precioMenudeo } from "../utils"
 import { soloProductos, soloDescuentos, sumaDescuentos } from "../promos"
 import { SUCURSALES } from "../data"
@@ -578,6 +579,23 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
   const [ventaRapida, setVentaRapida] = useState(false)
   const [gastosAbierto, setGastosAbierto] = useState(false)
   const [bitacoraAbierta, setBitacoraAbierta] = useState(false)
+  // "Se lo lleva y paga después" desde una nota que espera cobro
+  const [llevarCaja, setLlevarCaja] = useState(null)   // null | { nota, faltantes }
+  const [llevandoCaja, setLlevandoCaja] = useState(false)
+  const confirmarLlevarCaja = async ({ quien, compromiso, forzar }) => {
+    const nota = llevarCaja?.nota
+    if (!nota) return
+    setLlevandoCaja(true)
+    try {
+      await llevarNota(nota.Id, { sucursal: nota.Sucursal, quien, compromiso, forzar, forzadoPor: user?.name ?? "", por: user?.name ?? "" })
+      addToast({ kind: "ok", msg: `${nota.Folio}: ${quien} se lo lleva · queda por cobrar` })
+      setLlevarCaja(null); setSelected(null)
+      cargarCola()
+    } catch (err) {
+      if (err.status === 409 && err.datos?.faltantes?.length) setLlevarCaja(l => ({ ...l, faltantes: err.datos.faltantes }))
+      else addToast({ kind: "err", msg: err.message })
+    } finally { setLlevandoCaja(false) }
+  }
   const esGerencia = puedeVer(user, "gerente")
 
   // Historial
@@ -924,6 +942,9 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
       )}
 
       <BitacoraCaja open={bitacoraAbierta} onClose={() => setBitacoraAbierta(false)} sucursal={sucursalActiva} puedeTodo={esGerencia} addToast={addToast} />
+      <LlevarModal open={!!llevarCaja} cliente={llevarCaja?.nota?.Cliente} total={Number(llevarCaja?.nota?.Total) || 0}
+        folio={llevarCaja?.nota?.Folio} faltantes={llevarCaja?.faltantes} guardando={llevandoCaja}
+        onConfirmar={confirmarLlevarCaja} onClose={() => setLlevarCaja(null)} />
       <GastosCaja open={gastosAbierto} onClose={() => setGastosAbierto(false)} sucursal={sucursalActiva} user={user} addToast={addToast} />
 
       <div className="page">
@@ -1036,7 +1057,14 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
                                 {/* En el teléfono la tarjeta la encabeza el CLIENTE, que es
                                     como se reconoce una nota, y lleva su sucursal: dirección
                                     ve las tres mezcladas y si no, no sabe de dónde es cuál. */}
-                                <td className="td-titulo" data-label="Cliente">{n.Cliente}</td>
+                                <td className="td-titulo" data-label="Cliente">
+                                  {n.Cliente}
+                                  {n.EstadoNota === "por_cobrar" && (
+                                    <span className="badge badge-warn por-cobrar-badge" title={`Se lo llevó el ${n.PorCobrar?.fecha ?? ""} ${n.PorCobrar?.hora ?? ""}${n.PorCobrar?.compromiso ? " · " + n.PorCobrar.compromiso : ""}`}>
+                                      Se lo llevó · por cobrar
+                                    </span>
+                                  )}
+                                </td>
                                 <td data-label="Sucursal"><span className="badge badge-neutral">{nombreSucursal(n.Sucursal)}</span></td>
                                 <td className="tnum" data-label="Folio" style={{ fontWeight: 700 }}>{n.Folio}</td>
                                 <td className="muted" data-label="Hora" style={{ fontSize: 12 }}><RelativeTime fecha={n.UpdatedAt ?? n.CreatedAt} /></td>
@@ -1067,9 +1095,9 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
                       <div style={{ fontSize: 12, color: "var(--text-muted)" }}>{selected.Cliente} · {selected.Vendedor}</div>
                     </div>
                     <div style={{ display: "flex", gap: 6 }}>
-                      <button className="btn btn-default btn-sm" onClick={() => setEditando(!editando)}>
+                      {selected.EstadoNota !== "por_cobrar" && <button className="btn btn-default btn-sm" onClick={() => setEditando(!editando)}>
                         <Icon name="edit" size={12} /> {editando ? "Cancelar edición" : "Editar"}
-                      </button>
+                      </button>}
                       <button className="btn btn-ghost btn-sm" style={{ color: "var(--err)" }} onClick={() => setConfirmCancelar(true)} disabled={saving}>
                         <Icon name="x" size={12} />
                       </button>
@@ -1180,6 +1208,16 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
                   </div>
                 </div>
 
+                {selected.EstadoNota === "por_cobrar" && (
+                  <div className="por-cobrar-info">
+                    <Icon name="truck" size={15} />
+                    <div>
+                      <strong>Se lo llevó {selected.PorCobrar?.quien || selected.Cliente}</strong> el {selected.PorCobrar?.fecha} {selected.PorCobrar?.hora}
+                      {selected.PorCobrar?.compromiso ? <> · <em>{selected.PorCobrar.compromiso}</em></> : null}
+                      <div className="muted">La mercancía ya salió del inventario. Al cobrar no se vuelve a descontar. Si no se la quedan, cancélala y el inventario regresa.</div>
+                    </div>
+                  </div>
+                )}
                 {!editando && (
                   <button
                     className="btn btn-wine"
@@ -1188,6 +1226,12 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
                     onClick={() => setWizardNota(selected)}
                   >
                     <Icon name="check" size={16} /> Cobrar {fmtMoney(totals.total)}
+                  </button>
+                )}
+                {!editando && selected.EstadoNota !== "por_cobrar" && (
+                  <button className="btn btn-default" disabled={sinSucursal} title="El cliente se lleva la mercancía y paga después: sale del inventario y la nota se queda aquí por cobrar"
+                    onClick={() => setLlevarCaja({ nota: selected, faltantes: null })}>
+                    <Icon name="truck" size={14} /> Se lo lleva · paga después
                   </button>
                 )}
               </div>
@@ -1205,6 +1249,7 @@ export default function CajaPage({ addToast, sucursalActiva, onElegirSucursal, u
             <div style={{ fontSize: 18, fontWeight: 700, marginBottom: 8 }}>¿Cancelar nota?</div>
             <div style={{ fontSize: 13, color: "var(--text-muted)", marginBottom: 24 }}>
               La nota <strong style={{ fontFamily: "var(--font-mono)" }}>{selected?.Folio}</strong> quedará como cancelada y no se podrá cobrar.
+              {selected?.EstadoNota === "por_cobrar" && " La mercancía que se llevaron regresa al inventario (solo gerencia o dirección)."}
             </div>
             <div style={{ display: "flex", gap: 10 }}>
               <button className="btn btn-default" style={{ flex: 1 }} onClick={() => setConfirmCancelar(false)}>

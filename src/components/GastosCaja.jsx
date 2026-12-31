@@ -3,11 +3,13 @@ import Modal from "./Modal"
 import Icon from "./Icon"
 import { fmtMoney } from "../utils"
 import { getTurnoCaja, postGastoCaja, anularGastoCaja } from "../api"
+import { PrestamoForm, PrestamosPendientes } from "./Prestamos"
+import { puedeVer } from "../../shared/roles"
 
 // Gastos de caja: efectivo que sale del cajón (comida, limpieza…). Quedan
 // ligados a la sucursal y a la hora, y el siguiente corte los descuenta solo.
 // Gerencia y dirección ven además cuánto efectivo debería haber ahora.
-const CONCEPTOS = ["Comida", "Limpieza", "Papelería", "Mantenimiento", "Flete", "Otro"]
+const CONCEPTOS = ["Comida", "Limpieza", "Papelería", "Mantenimiento", "Flete", "Préstamo", "Otro"]
 
 const hora = (iso) => {
   if (!iso) return ""
@@ -22,7 +24,9 @@ export default function GastosCaja({ open, onClose, sucursal, user, addToast }) 
   const [detalle, setDetalle] = useState("")
   const [monto, setMonto] = useState("")
   const [guardando, setGuardando] = useState(false)
+  const [recargaPrest, setRecargaPrest] = useState(0)
   const montoRef = useRef(null)
+  const esPrestamo = concepto === "Préstamo"
 
   const cargar = async () => {
     if (!sucursal) return
@@ -77,6 +81,9 @@ export default function GastosCaja({ open, onClose, sucursal, user, addToast }) 
                 className={`gastos-chip ${concepto === c ? "activo" : ""}`} onClick={() => setConcepto(c)}>{c}</button>
             ))}
           </div>
+          {esPrestamo ? (
+            <PrestamoForm sucursal={sucursal} user={user} addToast={addToast} onHecho={() => { setRecargaPrest(n => n + 1); cargar() }} />
+          ) : <>
           <div className="gastos-campos">
             {concepto === "Otro" && (
               <label>¿En qué?
@@ -96,7 +103,11 @@ export default function GastosCaja({ open, onClose, sucursal, user, addToast }) 
             </button>
           </div>
           <p className="muted gastos-nota">Se descuenta solo en el siguiente corte. Si te equivocas, anúlalo (no se borra).</p>
+          </>}
         </div>
+
+        <PrestamosPendientes sucursal={sucursal} user={user} addToast={addToast} recarga={recargaPrest}
+          esGerencia={puedeVer(user, "gerente")} onCambio={cargar} />
 
         {datos?.veEsperado && r && (
           <div className="gastos-esperado">

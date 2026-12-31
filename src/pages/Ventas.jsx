@@ -19,6 +19,8 @@ import { evaluarPromos, sugerenciasPromos, describirRegla, simularRegla, soloPro
 import JsBarcode from "jsbarcode"
 import { coincide } from "../buscar"
 import NotasEsperaBarra from "../components/NotasEspera"
+import { useReglasCliente, aplicarPreciosCliente, conPrecioRealCaja } from "../preciosCliente"
+import EtiquetaPrecio from "../components/EtiquetaPrecio"
 import { ponerEnEspera, sacarDeEspera, nombreDe } from "../notasEspera"
 
 const STEPS = ["Llenar carrito", "Verificar pedido", "Enviar a caja"]
@@ -290,7 +292,9 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     if (window.matchMedia?.("(pointer: fine)").matches) setTimeout(() => searchRef.current?.focus(), 0)
   }
 
-  const addToCartWithPres = (p, pres) => {
+  const addToCartWithPres = (p, presElegida) => {
+    // La caja sale con su precio real (el de mayoreo) y el normal de referencia
+    const pres = conPrecioRealCaja(presElegida)
     const esMayoreo = pres?.esMayoreo ?? false
     const precio    = pres ? pres.precio : p.precio
     const factor    = pres ? (pres.factor ?? 1) : (p.piezasPorUnidad ?? 1)
@@ -304,7 +308,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
       return [...c, {
         key, sku: p.sku, name: p.name,
         presId, presLabel: label, precio, factor,
-        precioRef: precioMenudeo(p, factor),
+        precioRef: pres?.precioCaja ?? precioMenudeo(p, factor),
         nivel: pres?.nivel ?? "pieza",
         facturable: p.facturable !== false,
         esMayoreo,
@@ -537,6 +541,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
   // La pieza de lo que se vende por peso, o la que se agregó desde Ventas, ya
   // no se corrige aquí: su precio (y sus gramos) se cambian en Productos.
   const precioBloqueado = (it) => {
+    if (it.precioCliente) return true   // es el del cliente: se cambia en Clientes
     if (it.nivel !== "pieza") return false
     const prod = productos.find(p => p.sku === it.sku)
     const pres = prod?.presentaciones?.find(x => String(x.id) === String(it.presId).replace(/_may$/, ""))
@@ -602,6 +607,10 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     setQty(key, item.qty + 1)
   }
 
+  // Precios especiales del cliente de la nota (Clientes › Precios especiales)
+  const reglasCliente = useReglasCliente(clientes, cliente)
+  useEffect(() => { setCart(c => aplicarPreciosCliente(c, reglasCliente)) }, [cart, reglasCliente])
+
   const subtotalFact   = cart.filter(it => it.facturable).reduce((s, it) => s + it.precio * it.qty, 0)
   const subtotalNoFact = cart.filter(it => !it.facturable).reduce((s, it) => s + it.precio * it.qty, 0)
   const subtotalBruto  = subtotalFact + subtotalNoFact
@@ -653,8 +662,9 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     addToast({ kind: "ok", msg: `${nombre} agregado · queda pendiente de registrar` })
   }
 
-  const handleCambiarPres = (nuevaPres) => {
+  const handleCambiarPres = (presNueva) => {
     if (!preciosModal) return
+    const nuevaPres = conPrecioRealCaja(presNueva)
     const { item, producto } = preciosModal
     setPreciosModal(null)
     // Quitar el ítem actual del carrito y agregar con la nueva presentación
@@ -673,7 +683,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
       return [...c, {
         key, sku: producto.sku, name: producto.name,
         presId, presLabel: label, precio, factor,
-        precioRef: precioMenudeo(producto, factor),
+        precioRef: nuevaPres?.precioCaja ?? precioMenudeo(producto, factor),
         nivel: nuevaPres?.nivel ?? "pieza",
         facturable: producto.facturable !== false,
         esMayoreo, qty,
@@ -771,6 +781,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
     presId: it.presId, presLabel: it.presLabel,
     precio: it.precio, factor: it.factor,
     precioRef: it.precioRef ?? null,
+    ...(it.precioCliente ? { precioCliente: true, precioLista: it.precioLista } : {}),
     nivel: it.nivel ?? "pieza",
     facturable: it.facturable, qty: it.qty,
     iva: conIva && it.facturable !== false,
@@ -1266,13 +1277,7 @@ export default function VentasPage({ addToast, user, sucursalActiva, preloadedCa
                       </div>
                       <div className="sku">
                         {it.sku} · <strong>{it.presLabel}</strong>
-                        {it.esMayoreo && (
-                          <span style={{
-                            marginLeft: 5, fontSize: 9, fontWeight: 700,
-                            background: "var(--gold-500)", color: "#000",
-                            borderRadius: 3, padding: "1px 5px",
-                          }}>MAYOREO</span>
-                        )}
+                        <EtiquetaPrecio it={it} />
                       </div>
                       <div className="line2">
                         <div className="qty-stepper">

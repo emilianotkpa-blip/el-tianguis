@@ -4,14 +4,17 @@ import { TableSkeleton } from "../components/Skeleton"
 import Select from "../components/Select"
 import Modal from "../components/Modal"
 import Confirm from "../components/Confirm"
-import { getClientes, postCliente, patchCliente, deleteCliente } from "../api"
+import { getClientes, postCliente, patchCliente, deleteCliente, getCatalogo } from "../api"
+import PreciosCliente from "../components/PreciosCliente"
+import { reglasDeCliente } from "../preciosCliente"
+import { puedeVer } from "../../shared/roles"
 import { exportCSV } from "../utils"
 import { coincide } from "../buscar"
 
 const TIPOS = ["Mayorista", "Frecuente", "Público", "General"]
 const emptyForm = { nombre: "", rfc: "", tipo: "General", telefono: "", email: "", direccion: "", notas: "" }
 
-export default function ClientesPage({ addToast }) {
+export default function ClientesPage({ addToast, user }) {
   const [clientes, setClientes]   = useState([])
   const [loading, setLoading]     = useState(true)
   const [search, setSearch]       = useState("")
@@ -21,6 +24,12 @@ export default function ClientesPage({ addToast }) {
   const [form, setForm]           = useState(emptyForm)
   const [saving, setSaving]       = useState(false)
   const [confirmDel, setConfirmDel] = useState(null)   // cliente a eliminar
+  // Precios especiales: a qué cliente se le están viendo y el catálogo para elegir productos
+  const [precios, setPrecios] = useState(null)
+  const [catalogo, setCatalogo] = useState([])
+  const [soloConPrecios, setSoloConPrecios] = useState(false)
+  useEffect(() => { getCatalogo().then(setCatalogo).catch(() => {}) }, [])
+  const puedeEditarPrecios = puedeVer(user, "gerente")
 
   const cargar = async () => {
     setLoading(true)
@@ -66,6 +75,7 @@ export default function ClientesPage({ addToast }) {
   const filtered = clientes.filter((c) => {
     if (tipoF !== "todos" && (c.Tipo ?? "General") !== tipoF) return false
     if (!coincide(search, c.Nombre, c.RFC, c.Telefono, c.Email)) return false
+    if (soloConPrecios && !reglasDeCliente(c).length) return false
     return true
   })
 
@@ -73,6 +83,7 @@ export default function ClientesPage({ addToast }) {
     total:      clientes.length,
     mayoristas: clientes.filter((c) => c.Tipo === "Mayorista").length,
     frecuentes: clientes.filter((c) => c.Tipo === "Frecuente").length,
+    conPrecios: clientes.filter((c) => reglasDeCliente(c).length > 0).length,
   }
 
   return (
@@ -91,7 +102,7 @@ export default function ClientesPage({ addToast }) {
         </div>
       </div>
 
-      <div className="kpi-grid" style={{ gridTemplateColumns: "repeat(3, 1fr)" }}>
+      <div className="kpi-grid" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
         {[
           { key: "todos",     accent: "",                label: "Total clientes", value: stats.total },
           { key: "Mayorista", accent: "var(--wine-700)", label: "Mayoristas",     value: stats.mayoristas },
@@ -108,6 +119,12 @@ export default function ClientesPage({ addToast }) {
             <div className="kpi-value">{value}</div>
           </div>
         ))}
+        <div className="kpi" onClick={() => setSoloConPrecios(v => !v)} title="Clientes con precios especiales"
+          style={{ cursor: "pointer", outline: soloConPrecios ? "2px solid var(--wine-500)" : "none", outlineOffset: 2 }}>
+          <div className="kpi-accent" style={{ background: "var(--gold-500)" }}></div>
+          <div className="kpi-label">Con precios especiales</div>
+          <div className="kpi-value">{stats.conPrecios}</div>
+        </div>
       </div>
 
       <div className="card">
@@ -132,13 +149,21 @@ export default function ClientesPage({ addToast }) {
             ? <TableSkeleton rows={6} cols={5} />
             : <table className="table tarjetas-movil">
                 <thead>
-                  <tr><th>Nombre</th><th>Tipo</th><th>Teléfono</th><th>Email</th><th>RFC</th><th></th></tr>
+                  <tr><th>Nombre</th><th>Tipo</th><th>Precios especiales</th><th>Teléfono</th><th>Email</th><th>RFC</th><th></th></tr>
                 </thead>
                 <tbody>
                   {filtered.map((c) => (
                     <tr key={c.Id}>
                       <td className="td-titulo" data-label="Nombre"><strong>{c.Nombre}</strong></td>
                       <td data-label="Tipo"><span className="badge badge-neutral">{c.Tipo || "General"}</span></td>
+                      <td data-label="Precios especiales">
+                        {(() => {
+                          const n = reglasDeCliente(c).length
+                          return n > 0
+                            ? <button className="btn btn-sm pce-chip" onClick={() => setPrecios(c)} title="Ver y cambiar sus precios"><Icon name="tag" size={12} /> {n} producto{n !== 1 ? "s" : ""}</button>
+                            : puedeEditarPrecios ? <button className="btn btn-ghost btn-sm" onClick={() => setPrecios(c)}><Icon name="plus" size={11} /> Poner precios</button> : <span className="muted">Normales</span>
+                        })()}
+                      </td>
                       <td className="muted" data-label="Teléfono">{c.Telefono || "—"}</td>
                       <td className="muted" data-label="Correo">{c.Email || "—"}</td>
                       <td className="tnum" data-label="RFC" style={{ fontSize: 11.5 }}>{c.RFC || "—"}</td>
@@ -149,13 +174,21 @@ export default function ClientesPage({ addToast }) {
                     </tr>
                   ))}
                   {filtered.length === 0 && !loading && (
-                    <tr><td colSpan={6} style={{ textAlign: "center", padding: 32, color: "var(--text-muted)" }}>Sin clientes registrados</td></tr>
+                    <tr><td colSpan={7} style={{ textAlign: "center", padding: 32, color: "var(--text-muted)" }}>Sin clientes registrados</td></tr>
                   )}
                 </tbody>
               </table>
           }
         </div>
       </div>
+
+      <PreciosCliente cliente={precios} productos={catalogo} user={user} addToast={addToast} puedeEditar={puedeEditarPrecios}
+        onClose={() => setPrecios(null)}
+        onGuardado={(lista) => {
+          const json = JSON.stringify(lista)
+          setClientes(cs => cs.map(c => c.Id === precios.Id ? { ...c, PreciosEspeciales: json } : c))
+          setPrecios(p => p ? { ...p, PreciosEspeciales: json } : p)
+        }} />
 
       <Confirm
         open={!!confirmDel}

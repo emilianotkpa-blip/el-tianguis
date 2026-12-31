@@ -6,6 +6,11 @@ import PresPicker from "../components/PresPicker"
 import BasculaPanel, { sePesa } from "../components/BasculaPanel"
 import ProductoLibre from "../components/ProductoLibre"
 import NotaImpresa from "../components/NotaImpresa"
+import { llevarNota, cancelarNota } from "../api"
+import LlevarModal from "../components/LlevarModal"
+import { useReglasCliente, aplicarPreciosCliente, conPrecioRealCaja } from "../preciosCliente"
+import EtiquetaPrecio from "../components/EtiquetaPrecio"
+import Modal from "../components/Modal"
 import { getCatalogo, postNota, cobrarNota, getPromos, actualizarPrecio, precioGrupo, getPerfil, getClientes } from "../api"
 import PrecioEditable from "../components/PrecioEditable"
 import { puedeEditarPrecios } from "../../shared/roles"
@@ -85,6 +90,10 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   useEffect(() => { getPromos().then(setPromos).catch(() => setPromos([])) }, [])
   useEffect(() => { searchRef.current?.focus() }, [cobrada])
 
+  // Precios especiales del cliente de la nota (Clientes › Precios especiales)
+  const reglasCliente = useReglasCliente(clientes, cliente)
+  useEffect(() => { setCart(c => aplicarPreciosCliente(c, reglasCliente)) }, [cart, reglasCliente])
+
   // ── Totales (misma regla que el punto de venta) ──────
   const subtotalFact   = cart.filter(it => it.facturable).reduce((s, it) => s + it.precio * it.qty, 0)
   const subtotalNoFact = cart.filter(it => !it.facturable).reduce((s, it) => s + it.precio * it.qty, 0)
@@ -120,7 +129,9 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   const removePago = (i) => setPagos(ps => ps.filter((_, idx) => idx !== i))
 
   // ── Carrito ──────────────────────────────────────────
-  const agregar = (p, pres) => {
+  const agregar = (p, presElegida) => {
+    // La caja sale con su precio real (el de mayoreo) y el normal de referencia
+    const pres = conPrecioRealCaja(presElegida)
     const precio = pres ? pres.precio : p.precio
     const factor = pres ? (pres.factor ?? 1) : (p.piezasPorUnidad ?? 1)
     const label  = pres ? (pres.presLabel ?? pres.label) : (p.unidad || "Pieza")
@@ -131,7 +142,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
       if (ex) return c.map(it => it.key === key ? { ...it, qty: it.qty + 1 } : it)
       return [...c, {
         key, sku: p.sku, name: p.name, presId, presLabel: label,
-        precio, factor, precioRef: precioMenudeo(p, factor),
+        precio, factor, precioRef: pres?.precioCaja ?? precioMenudeo(p, factor),
         nivel: pres?.nivel ?? "pieza", esMayoreo: !!pres?.esMayoreo,
         facturable: p.facturable !== false, qty: 1,
       }]
@@ -184,7 +195,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   const llaveDe = (it) => presDeLinea(it) ? it.presId : (String(it.presId).endsWith("_may") ? "base_may" : "base")
   const marcaDe = (it) => productos.find(p => p.sku === it.sku)?.preciosActualizados?.[llaveDe(it)] ?? null
   const precioBloqueado = (it) => {
-    if (it.porMonto) return true
+    if (it.porMonto || it.precioCliente) return true
     if (it.nivel !== "pieza") return false
     const prod = productos.find(p => p.sku === it.sku)
     const pres = prod?.presentaciones?.find(x => String(x.id) === String(it.presId).replace(/_may$/, ""))
@@ -319,6 +330,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
         presId: it.presId, presLabel: it.presLabel,
         precio: it.precio, factor: it.factor, nivel: it.nivel,
         precioRef: it.precioRef ?? null,
+        ...(it.precioCliente ? { precioCliente: true, precioLista: it.precioLista } : {}),
         facturable: it.facturable, qty: it.qty,
         iva: conIva && it.facturable !== false,
       }))
@@ -374,6 +386,58 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     }
   }
 
+  // ── Se lo lleva y paga después ──────────────────────
+  // Se crea la nota igual que al cobrar, pero en lugar de cobrarla se marca
+  // como llevada: sale del inventario y queda en Caja como Por cobrar.
+  const [llevar, setLlevar] = useState(null)   // null | { notaId, folio, faltantes }
+  const [llevando, setLlevando] = useState(false)
+  const lineasNota = () => [
+    ...cart.map(it => ({
+      sku: it.sku, name: it.name, nombre: it.name, ...(it.tipo ? { tipo: it.tipo } : {}),
+      presId: it.presId, presLabel: it.presLabel, precio: it.precio, factor: it.factor, nivel: it.nivel,
+      precioRef: it.precioRef ?? null, ...(it.precioCliente ? { precioCliente: true, precioLista: it.precioLista } : {}),
+      facturable: it.facturable, qty: it.qty, iva: false,
+    })),
+    ...promo.descuentos.map(d => ({ tipo: "descuento", reglaId: d.reglaId, nombre: d.nombre, veces: d.veces, monto: d.monto, facturable: d.facturable })),
+  ]
+  const abrirLlevar = () => { if (cart.length && !cobrando) setLlevar({ notaId: null, folio: null, faltantes: null }) }
+  const cerrarLlevar = () => {
+    // Si la nota ya se había creado (faltó inventario) y no se entregó, se cancela
+    if (llevar?.notaId) cancelarNota(llevar.notaId).catch(() => {})
+    setLlevar(null)
+    setTimeout(() => searchRef.current?.focus(), 0)
+  }
+  const confirmarLlevar = async ({ quien, compromiso, forzar }) => {
+    setLlevando(true)
+    try {
+      let { notaId, folio } = llevar ?? {}
+      const lineas = lineasNota()
+      if (!notaId) {
+        const nota = await postNota({
+          fecha: todayISO(), cliente: quien, vendedor: user?.name ?? "Caja", sucursal: suc,
+          items: lineas, pagos: [], subtotal, iva, total,
+          observaciones: "Venta rápida · se lo llevó, paga después", domicilio: domicilio ?? undefined,
+        })
+        notaId = nota.id; folio = nota.folio
+        setLlevar(l => ({ ...l, notaId, folio }))
+      }
+      const r = await llevarNota(notaId, { sucursal: suc, quien, compromiso, forzar, forzadoPor: user?.name ?? "", por: user?.name ?? "", surte: surte !== suc ? surte : undefined })
+      setLlevar(null)
+      setCobrada({
+        folio, cliente: quien, fecha: todayISO(), hora: horaLocal(), pagos: [],
+        totals: { subtotal, iva, total, subtotalFact, subtotalNoFact, descuentos: promo.descuentos },
+        cambio: 0, items: lineas.filter(l => l.tipo !== "descuento"), llevada: true, compromiso,
+      })
+      addToast({ kind: "ok", msg: `${folio}: ${quien} se lo lleva · queda en Caja por cobrar ${fmtMoney(total)}` })
+      if (domicilio && r?.pedido === false) addToast({ kind: "warn", msg: "No se creó el pedido del cliente: captúralo en Pedidos Clientes" })
+      setVentas(n => n + 1)
+      onCobrada?.()
+    } catch (err) {
+      if (err.status === 409 && err.datos?.faltantes?.length) setLlevar(l => ({ ...l, faltantes: err.datos.faltantes }))
+      else addToast({ kind: "err", msg: err.message })
+    } finally { setLlevando(false) }
+  }
+
   const nuevaVenta = () => {
     setCobrada(null); setCart([]); setSearch(""); setCliente("Mostrador"); setDomicilio(null)
     setPagos([{ metodo: "Efectivo", monto: "" }]); setFolioTerminal("")
@@ -408,7 +472,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
   // Enter cobra cuando hay carrito y el buscador está vacío
   useEffect(() => {
     const onKey = (e) => {
-      if (document.querySelector(".vr-overlay .modal-backdrop, .vr-overlay .pm-overlay")) return
+      if (llevar || document.querySelector(".vr-overlay .modal-backdrop, .vr-overlay .pm-overlay")) return
       if (e.key === "F8") {
         e.preventDefault()
         if (!presProducto && !pesando && libreAbierto == null) ponerActualEnEspera()
@@ -453,6 +517,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
     folio: cobrada.folio, fecha: cobrada.fecha ?? todayISO(), hora: cobrada.hora, cliente: cobrada.cliente ?? "Mostrador",
     vendedor: user?.name ?? "Caja", sucursal: suc,
     items: cobrada.items, pagos: cobrada.pagos, totals: cobrada.totals, cambio: cobrada.cambio,
+    ...(cobrada.llevada ? { porCobrar: cobrada.compromiso || true, pie: "Recibí la mercancía: ______________________" } : {}),
   } : null
 
   return (
@@ -491,7 +556,12 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
         // ── Cobrada: ticket y siguiente venta ──
         <div className="vr-exito">
           <div className="cobro-check"><span>✓</span></div>
-          <div className="vr-exito-titulo">Cobrado</div>
+          <div className="vr-exito-titulo">{cobrada.llevada ? "Se lo llevó · por cobrar" : "Cobrado"}</div>
+          {cobrada.llevada && (
+            <div className="vr-llevada-txt">
+              {cobrada.cliente} · queda en <strong>Caja</strong> como Por cobrar{cobrada.compromiso ? ` · ${cobrada.compromiso}` : ""}
+            </div>
+          )}
           <div className="vr-exito-folio">{cobrada.folio}</div>
           <div className="vr-exito-total">{fmtMoney(cobrada.totals.total)}</div>
           {cobrada.cambio > 0 && (
@@ -581,6 +651,7 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                     <div style={{ minWidth: 0 }}>
                       <div className="vr-item-name">{it.name}</div>
                       <div className="vr-item-pres">
+                        <EtiquetaPrecio it={it} />
                         {it.presLabel} ·{" "}
                         <PrecioEditable precio={it.precio} marca={marcaDe(it)} editable={(editaPrecios && !precioBloqueado(it)) || it.tipo === "libre"}
                           grupo={it.tipo === "libre" ? null : grupoDe(it)} onGuardar={(n, o) => guardarPrecio(it, n, o)} />
@@ -707,6 +778,10 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
                 </div>
               )}
 
+              <button className="btn btn-default vr-llevar" onClick={abrirLlevar} disabled={!cart.length || cobrando}
+                title="El cliente se lleva la mercancía y paga después: sale del inventario y queda en Caja por cobrar">
+                <Icon name="truck" size={14} /> Se lo lleva · paga después
+              </button>
               <button
                 className="btn btn-wine btn-lg vr-cobrar"
                 onClick={cobrar}
@@ -735,6 +810,9 @@ export default function VentaRapida({ sucursal, user, addToast, onClose, onCobra
           onClose={() => { setPres(null); searchRef.current?.focus() }}
         />
       )}
+
+      <LlevarModal open={!!llevar} cliente={cliente} total={total} folio={llevar?.folio} faltantes={llevar?.faltantes}
+        guardando={llevando} onConfirmar={confirmarLlevar} onClose={cerrarLlevar} />
 
       <ProductoLibre
         open={libreAbierto !== null}

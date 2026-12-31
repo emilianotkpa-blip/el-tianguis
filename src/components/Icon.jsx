@@ -2,6 +2,8 @@ const PATHS = {
   dashboard: <><rect x="2" y="2" width="6" height="6" rx="1"/><rect x="10" y="2" width="6" height="6" rx="1"/><rect x="2" y="10" width="6" height="6" rx="1"/><rect x="10" y="10" width="6" height="6" rx="1"/></>,
   cart: <><circle cx="6" cy="14" r="1.2"/><circle cx="13" cy="14" r="1.2"/><path d="M2 2h2l2 9h8l1.5-6H5"/></>,
   box: <><path d="M2 5l7-3 7 3v8l-7 3-7-3V5z"/><path d="M2 5l7 3 7-3"/><path d="M9 8v8"/></>,
+  tag: <><path d="M2 9.5V3a1 1 0 0 1 1-1h6.5L16 8.5 9.5 15z"/><circle cx="5.5" cy="5.5" r="1.2"/></>,
+  clipboard: <><rect x="3.5" y="3" width="11" height="13" rx="1"/><path d="M6.5 3V2h5v1M6.5 7.5h5M6.5 10.5h5M6.5 13.5h3"/></>,
   receipt: <><path d="M3 2h12v14l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5L3 16V2z"/><path d="M6 6h6M6 9h6M6 12h4"/></>,
   truck: <><rect x="1" y="5" width="9" height="7" rx="1"/><path d="M10 7h4l2 3v2h-6"/><circle cx="5" cy="14" r="1.3"/><circle cx="13" cy="14" r="1.3"/></>,
   users: <><circle cx="6" cy="6" r="2.5"/><path d="M2 14c0-2.5 2-4 4-4s4 1.5 4 4"/><circle cx="12.5" cy="7" r="2"/><path d="M11 14c0-2 1.5-3.5 3-3.5s2 1 2 2"/></>,

@@ -209,3 +209,21 @@ export const anularMovSueldo     = (id, b)     => apiFetch(`/api/sueldos/movimie
 export const postPagoSueldo      = (b)         => apiFetch("/api/sueldos/pagos", json(b))
 export const anularPagoSueldo    = (id, b)     => apiFetch(`/api/sueldos/pagos/${id}/anular`, patch(b))
 export const getBitacoraSueldos  = (q = {})    => apiFetch("/api/sueldos/bitacora?" + new URLSearchParams(Object.entries(q).filter(([, v]) => v)))
+
+// ── Se lo lleva y paga después ───────────────────────
+export const llevarNota = (id, b) => apiFetch(`/api/caja/${id}/llevar`, patch(b))
+
+// ── Precios especiales de un cliente ─────────────────
+export const putPreciosCliente = (id, precios) => apiFetch(`/api/clientes/${id}/precios`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ precios }) })
+
+// ── Préstamos (salen de la caja y quedan pendientes) ─
+export const getPrestamos       = (estado)   => apiFetch(`/api/prestamos${estado ? `?estado=${estado}` : ""}`)
+export const getPersonasPrestamo = ()        => apiFetch("/api/prestamos/personas")
+export const postPrestamo       = (b)        => apiFetch("/api/prestamos", json(b))
+export const abonarPrestamo     = (id, b)    => apiFetch(`/api/prestamos/${id}/abono`, json(b))
+export const anularPrestamo     = (id, b)    => apiFetch(`/api/prestamos/${id}/anular`, patch(b))
+
+// ── Cotizaciones ─────────────────────────────────────
+export const getCotizaciones   = ()       => apiFetch("/api/cotizaciones")
+export const postCotizacion    = (b)      => apiFetch("/api/cotizaciones", json(b))
+export const patchCotizacion   = (id, b)  => apiFetch(`/api/cotizaciones/${id}`, patch(b))
