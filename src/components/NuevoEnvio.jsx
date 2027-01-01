@@ -199,7 +199,7 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
             </div>
           )}
 
-          <div className="card ne-lista">
+          <div className="card ne-camion">
             <div className="card-header">
               <div style={{ fontWeight: 700 }}>Lo que va en el camión</div>
               <span className="badge badge-neutral">{lineas.length} producto{lineas.length !== 1 ? "s" : ""} · {piezas} bulto{piezas !== 1 ? "s" : ""}</span>

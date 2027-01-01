@@ -5231,7 +5231,7 @@ tr.selected td   { background: color-mix(in srgb, var(--wine-700) 6%, transparen
 .ne-resultado:last-child { border-bottom: 0; }
 .ne-resultado:hover, .ne-resultado:focus { background: color-mix(in srgb, var(--wine-500) 8%, transparent); outline: none; }
 .ne-sku { font-family: var(--font-mono); font-size: 12px; color: var(--text-muted); }
-.ne-lineas { display: flex; flex-direction: column; gap: 8px; max-height: 58vh; overflow-y: auto; }
+.ne-lineas { display: flex; flex-direction: column; gap: 8px; }   /* crece con lo que se sube: lo último queda arriba, junto al escáner */
 .ne-vacio { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 40px; color: var(--text-muted); }
 .ne-linea { display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--bg-elev);
   transition: border-color .4s, background .4s; }
