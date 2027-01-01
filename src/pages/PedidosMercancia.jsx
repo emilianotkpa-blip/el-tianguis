@@ -482,6 +482,7 @@ export function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToa
         <span className="badge pm-estado-badge" style={{ background: cfg.color + "22", color: cfg.color }}>
           ● {cfg.label}
         </span>
+        {meta.ruta && <span className="pm-ruta" title="Va en el mismo viaje que otra sucursal">Ruta {meta.ruta.parada}/{meta.ruta.total}</span>}
         <span className="pm-items-count">{items.length} art.</span>
         <Icon name={open ? "chevronDown" : "chevronRight"} size={13} />
       </div>
@@ -500,6 +501,11 @@ export function PedidoCard({ pedido, esBodega, usuarios, user, onRefresh, addToa
               <span><Icon name="truck" size={12} /> {choferes.length > 1 ? "Lo llevan" : "Lo lleva"} <strong>{meta.chofer}</strong>{meta.vehiculo ? ` · ${meta.vehiculo}` : ""}</span>
               <span><Icon name="user" size={12} /> Lo mandó <strong>{meta.envia || "—"}</strong>{meta.cargado?.hora ? ` · cargado ${meta.cargado.hora}` : ""}</span>
               <span><Icon name="barcode" size={12} /> Escaneado en bodega</span>
+              {meta.ruta && (
+                <span><Icon name="truck" size={12} /> Ruta: {(meta.ruta.paradas || []).map((p, i) => (
+                  <span key={p.folio || i}>{i > 0 ? " → " : ""}{p.folio === pedido.Folio ? <strong>{p.destino} ({p.folio})</strong> : `${p.destino} (${p.folio})`}</span>
+                ))} · parada {meta.ruta.parada} de {meta.ruta.total}</span>
+              )}
             </div>
           )}
           {!meta.envio && meta.chofer && (

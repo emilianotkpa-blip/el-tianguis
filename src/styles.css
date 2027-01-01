@@ -6255,3 +6255,21 @@ tr.su-pagado td { background: color-mix(in srgb, var(--ok) 4%, transparent); }
 .pres-grip:active { cursor: grabbing; }
 .pres-grip:focus-visible { outline: 2px solid var(--wine-600); outline-offset: 1px; }
 .pres-card.arrastrando { outline: 2px dashed var(--gold-500); outline-offset: 1px; opacity: .85 !important; }
+
+/* Nuevo envío: ruta con paradas */
+.ne-destino { position: relative; }
+.ne-destino-orden { position: absolute; top: 6px; left: 8px; width: 20px; height: 20px; border-radius: 999px; background: var(--wine-600); color: #fff; font-size: 11px; font-weight: 800; display: grid; place-items: center; }
+.ne-ruta { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; font-size: 12.5px; color: var(--text-muted); }
+.ne-ruta strong { color: var(--text); }
+.ne-ruta .btn { margin-left: auto; }
+.ne-paradas-tabs { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--border); font-size: 12.5px; }
+.ne-parada-tab { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border-radius: 999px; border: 1.5px solid var(--border); background: var(--bg-elev); color: var(--text); font: inherit; font-weight: 600; cursor: pointer; transition: border-color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease); }
+.ne-parada-tab:hover { border-color: var(--border-strong); }
+.ne-parada-tab.sel { border-color: var(--wine-500); background: color-mix(in srgb, var(--wine-500) 9%, transparent); color: var(--wine-700); }
+.ne-parada-tab:focus-visible { outline: 2px solid var(--wine-600); outline-offset: 1px; }
+.ne-parada-n { width: 18px; height: 18px; border-radius: 999px; background: var(--text-muted); color: var(--bg-elev); font-size: 10.5px; font-weight: 800; display: inline-grid; place-items: center; flex-shrink: 0; }
+.ne-parada-tab.sel .ne-parada-n, .ne-parada-cab.sel .ne-parada-n { background: var(--wine-600); color: #fff; }
+.ne-parada-cab { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 700; color: var(--text-muted); padding: 6px 2px 0; }
+.ne-parada-cab.sel { color: var(--wine-700); }
+.ne-mover { white-space: nowrap; }
+.pm-ruta { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: color-mix(in srgb, var(--wine-500) 10%, transparent); color: var(--wine-700); }

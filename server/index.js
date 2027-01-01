@@ -2212,6 +2212,57 @@ app.post("/api/pedidos-mercancia/envio", async (req, res) => {
   } catch (err) { res.status(500).json({ error: err.message }) }
 })
 
+// Ruta con paradas: un viaje del camión que deja unas cosas en una sucursal y
+// otras en la siguiente (p. ej. primero Repostero, luego Centro). Se guarda
+// como un envío por parada, ligados por meta.ruta; cada sucursal recibe y
+// cuenta lo suyo como siempre, y al «Iniciar envío» salen todas juntas.
+const limpiaLineasEnvio = (items) => (Array.isArray(items) ? items : [])
+  .map(it => ({
+    sku: String(it.sku ?? ""), name: String(it.name ?? it.nombre ?? ""),
+    presId: it.presId ?? "pieza", presLabel: it.presLabel ?? "Pieza",
+    factor: Number(it.factor) || 1, nivel: it.nivel ?? "pieza", qty: Math.max(0, parseInt(it.qty, 10) || 0),
+  }))
+  .filter(it => it.sku && it.qty > 0)
+
+app.post("/api/pedidos-mercancia/ruta", async (req, res) => {
+  const { paradas, envia, chofer, choferes, vehiculo, observaciones } = req.body ?? {}
+  const reparten = listaChoferes(choferes, chofer)
+  const lista = (Array.isArray(paradas) ? paradas : []).map(p => ({ dest: normalizaSucursal(p?.destino), lineas: limpiaLineasEnvio(p?.items) }))
+  if (lista.length < 2) return res.status(400).json({ error: "Una ruta lleva al menos dos paradas" })
+  if (lista.some(p => !p.dest || p.dest === "bodega")) return res.status(400).json({ error: "Cada parada tiene que ser una sucursal" })
+  if (new Set(lista.map(p => p.dest)).size !== lista.length) return res.status(400).json({ error: "Una sucursal aparece dos veces en la ruta" })
+  const vacia = lista.find(p => !p.lineas.length)
+  if (vacia) return res.status(400).json({ error: `La parada ${SUCURSALES_NOMBRE[vacia.dest] ?? vacia.dest} no lleva nada` })
+  if (!reparten.length) return res.status(400).json({ error: "Falta quién lo lleva" })
+  try {
+    const rows = await nocoGet(T.pedidosMercancia, "&fields=Folio")
+    const nums = rows.map(r => Number(r.Folio?.match(/PM-(\d+)/i)?.[1])).filter(Boolean)
+    const base = (nums.length ? Math.max(...nums) : 0) + 1
+    const folios = lista.map((_, i) => `PM-${String(base + i).padStart(4, "0")}`)
+    const quien = String(envia || req.usuario?.nombre || "").trim()
+    const rutaId = `R-${folios[0]}`
+    const resumen = lista.map((p, i) => ({ destino: SUCURSALES_NOMBRE[p.dest] ?? p.dest, folio: folios[i] }))
+    const filas = lista.map((p, i) => ({
+      Folio: folios[i], Fecha: fechaNegocio(), Proveedor: "Bodega", Destino: SUCURSALES_NOMBRE[p.dest] ?? p.dest,
+      Estado: "preparando", FechaEntrega: null, Total: 0,
+      Items_JSON: JSON.stringify(p.lineas),
+      Observaciones: String(observaciones ?? ""),
+      Meta_JSON: JSON.stringify({
+        ts_creado: Date.now(), origen: "bodega", envio: true,
+        envia: quien, chofer: textoChoferes(reparten), choferes: reparten, vehiculo: String(vehiculo ?? "").trim(),
+        cargado: { hora: horaNegocio(), fecha: fechaNegocio(), por: quien },
+        ruta: { id: rutaId, parada: i + 1, total: lista.length, paradas: resumen },
+        checklist: p.lineas.map((it, j) => ({
+          id: `${it.sku}__${j}`, sku: it.sku, nombre: it.name, qty: it.qty, unidad: it.presLabel,
+          preparado: true, pendiente: false, nota: "escaneado al cargar",
+        })),
+      }),
+    }))
+    await nocoPost(T.pedidosMercancia, filas)
+    res.json({ ok: true, ruta: rutaId, folios })
+  } catch (err) { res.status(500).json({ error: err.message }) }
+})
+
 app.patch("/api/pedidos-mercancia/:id", async (req, res) => {
   try {
     const id = parseInt(req.params.id)
@@ -2518,6 +2569,17 @@ app.post("/api/pedidos-mercancia/:id/avanzar", async (req, res) => {
       Estado: nuevoEstado,
       Meta_JSON: JSON.stringify(meta),
     })
+    // Ruta: el camión es uno solo; al salir, salen también las demás paradas
+    if (accion === "iniciar" && meta.ruta?.id) {
+      const hermanas = (await nocoGet(T.pedidosMercancia, "&where=(Estado,eq,preparando)"))
+        .filter(p => p.Id !== id)
+        .map(p => { try { return { p, m: JSON.parse(p.Meta_JSON || "{}") } } catch { return { p, m: {} } } })
+        .filter(({ m }) => m.ruta?.id === meta.ruta.id)
+      for (const { p, m } of hermanas) {
+        m.timers = { ...(m.timers ?? {}), inicio_curso: meta.timers?.inicio_curso ?? Date.now() }
+        await nocoPatch(T.pedidosMercancia, { Id: p.Id, Estado: "en_curso", Meta_JSON: JSON.stringify(m) })
+      }
+    }
     res.json({ ok: true, estado: nuevoEstado, meta })
   } catch (err) { res.status(500).json({ error: err.message }) }
 })

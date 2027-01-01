@@ -10,9 +10,10 @@ import { useRejillaTeclado } from "../teclado"
 
 const EASE_OUT = [0.22, 1, 0.36, 1]
 const DESTINOS = [
-  { id: "centro", label: "Tianguis Centro" },
-  { id: "repostero", label: "Tianguis Repostero" },
+  { id: "centro", label: "Tianguis Centro", corto: "Centro" },
+  { id: "repostero", label: "Tianguis Repostero", corto: "Repostero" },
 ]
+const cortoDe = (id) => DESTINOS.find(d => d.id === id)?.corto ?? id
 
 const authHeaders = () => ({ "Content-Type": "application/json", Authorization: `Bearer ${sessionStorage.getItem("elt_token")}` })
 
@@ -34,7 +35,10 @@ function presentaciones(p) {
 export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast }) {
   const [prods, setProds] = useState([])
   const [cargando, setCargando] = useState(true)
-  const [destino, setDestino] = useState("centro")
+  // Paradas en orden (una sola = envío normal). Lo que se escanea va a la activa.
+  const [paradas, setParadas] = useState(["centro"])
+  const [activa, setActiva] = useState("centro")
+  const enRuta = paradas.length > 1
   const [envia, setEnvia] = useState(user?.name ?? "")
   const [choferes, setChoferes] = useState([])
   const [vehiculo, setVehiculo] = useState("")
@@ -80,12 +84,13 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
     return () => document.removeEventListener("keydown", onKey)
   }, [eligiendo, sinCodigo])
 
+  const llave = (parada, sku, presId) => `${parada}|${sku}__${presId}`
   const agregar = (p, pr) => {
-    const key = p.sku + "__" + pr.id
+    const key = llave(activa, p.sku, pr.id)
     setLineas(ls => {
       const ex = ls.find(l => l.key === key)
       if (ex) return [{ ...ex, qty: ex.qty + 1 }, ...ls.filter(l => l.key !== key)]
-      return [{ key, sku: p.sku, name: p.name, presId: pr.id, presLabel: pr.label, factor: pr.factor, nivel: pr.nivel, disponibles: pr.disponibles, qty: 1 }, ...ls]
+      return [{ key, parada: activa, sku: p.sku, name: p.name, presId: pr.id, presLabel: pr.label, factor: pr.factor, nivel: pr.nivel, disponibles: pr.disponibles, qty: 1 }, ...ls]
     })
     setUltimo({ key, t: Date.now() })
     setEligiendo(null); setCodigo(""); setAviso("")
@@ -100,7 +105,7 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
     const p = prods.find(x => x.sku === l.sku)
     const pr = p && presentaciones(p).find(x => String(x.id) === String(presId))
     if (!pr) return
-    const key = l.sku + "__" + pr.id
+    const key = llave(l.parada, l.sku, pr.id)
     setLineas(ls => {
       const otra = ls.find(x => x.key === key && x.key !== l.key)
       const nueva = { ...l, key, presId: pr.id, presLabel: pr.label, factor: pr.factor, nivel: pr.nivel, disponibles: pr.disponibles, qty: l.qty + (otra?.qty ?? 0) }
@@ -145,22 +150,74 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
   }
 
   const setQty = (key, q) => setLineas(ls => q <= 0 ? ls.filter(l => l.key !== key) : ls.map(l => l.key === key ? { ...l, qty: q } : l))
+
+  // Pasa renglones a otra parada; si ya estaba ahí el mismo producto, se suman
+  const pasarA = (ls, filtro, destino) => {
+    let out = ls.filter(l => !filtro(l))
+    for (const l of ls.filter(filtro)) {
+      const key = llave(destino, l.sku, l.presId)
+      const ex = out.find(x => x.key === key)
+      out = ex ? out.map(x => x.key === key ? { ...x, qty: x.qty + l.qty } : x) : [...out, { ...l, key, parada: destino }]
+    }
+    return out
+  }
+  const moverLinea = (l, destino) => { setLineas(ls => pasarA(ls, x => x.key === l.key, destino)); setUltimo({ key: llave(destino, l.sku, l.presId), t: Date.now() }); enfocarScan() }
+
+  // Tocar una sucursal la agrega como siguiente parada; tocarla otra vez la
+  // quita (lo que llevaba pasa a la primera parada que quede)
+  const tocarParada = (id) => {
+    if (!paradas.includes(id)) { setParadas(ps => [...ps, id]); setActiva(id); enfocarScan(); return }
+    if (paradas.length === 1) return
+    const quedan = paradas.filter(x => x !== id)
+    const tenia = lineas.some(l => l.parada === id)
+    setParadas(quedan)
+    if (tenia) { setLineas(ls => pasarA(ls, l => l.parada === id, quedan[0])); addToast?.({ kind: "info", msg: `Lo de ${cortoDe(id)} pasó a ${cortoDe(quedan[0])}` }) }
+    if (activa === id) setActiva(quedan[0])
+    enfocarScan()
+  }
+  const invertirRuta = () => { setParadas(ps => [...ps].reverse()); enfocarScan() }
+
+  // Alt+1, Alt+2: cambiar la parada a la que va lo que se escanea
+  useEffect(() => {
+    if (!enRuta) return
+    const onKey = (e) => {
+      if (!e.altKey) return
+      const n = parseInt(e.key, 10)
+      if (n >= 1 && n <= paradas.length) { e.preventDefault(); setActiva(paradas[n - 1]); enfocarScan() }
+    }
+    document.addEventListener("keydown", onKey)
+    return () => document.removeEventListener("keydown", onKey)
+  }, [enRuta, paradas])
+
   const piezas = lineas.reduce((s, l) => s + l.qty, 0)
-  const pasados = lineas.filter(l => l.qty > l.disponibles)
-  const falta = !lineas.length ? "Escanea lo que se sube al camión" : !choferes.length ? "Elige quién lo lleva" : !envia ? "Elige quién lo manda" : ""
+  // En bodega no alcanza si, sumando todas las paradas, se sube más de lo que hay
+  const sumaPorPres = lineas.reduce((m, l) => { const k = l.sku + "__" + l.presId; m[k] = (m[k] ?? 0) + l.qty; return m }, {})
+  const pasados = lineas.filter(l => sumaPorPres[l.sku + "__" + l.presId] > l.disponibles)
+  const vacia = enRuta ? paradas.find(p => !lineas.some(l => l.parada === p)) : null
+  const falta = !lineas.length ? "Escanea lo que se sube al camión"
+    : vacia ? `La parada ${cortoDe(vacia)} no lleva nada: escanea lo suyo o quítala`
+    : !choferes.length ? "Elige quién lo lleva" : !envia ? "Elige quién lo manda" : ""
 
   const registrar = async () => {
     if (falta || guardando) return
     setGuardando(true)
     try {
-      const r = await fetch("/api/pedidos-mercancia/envio", {
-        method: "POST", headers: authHeaders(),
-        body: JSON.stringify({ destino, envia, choferes, vehiculo, observaciones: obs, items: lineas.map(({ key, disponibles, ...it }) => it) }),
-      })
+      const items = (parada) => lineas.filter(l => l.parada === parada).map(({ key, disponibles, parada: _p, ...it }) => it)
+      const r = enRuta
+        ? await fetch("/api/pedidos-mercancia/ruta", {
+            method: "POST", headers: authHeaders(),
+            body: JSON.stringify({ paradas: paradas.map(p => ({ destino: p, items: items(p) })), envia, choferes, vehiculo, observaciones: obs }),
+          })
+        : await fetch("/api/pedidos-mercancia/envio", {
+            method: "POST", headers: authHeaders(),
+            body: JSON.stringify({ destino: paradas[0], envia, choferes, vehiculo, observaciones: obs, items: items(paradas[0]) }),
+          })
       const d = await r.json().catch(() => ({}))
       if (!r.ok) throw new Error(d.error || "No se pudo registrar el envío")
-      addToast?.({ kind: "ok", msg: `Envío ${d.folio} registrado · listo para salir` })
-      onListo?.(d.folio)
+      addToast?.({ kind: "ok", msg: enRuta
+        ? `Ruta registrada: ${paradas.map(cortoDe).join(" → ")} (${d.folios.join(", ")}) · lista para salir`
+        : `Envío ${d.folio} registrado · listo para salir` })
+      onListo?.(d.folio ?? d.folios?.[0])
     } catch (e) { addToast?.({ kind: "err", msg: e.message }) }
     finally { setGuardando(false) }
   }
@@ -204,13 +261,34 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
               <div style={{ fontWeight: 700 }}>Lo que va en el camión</div>
               <span className="badge badge-neutral">{lineas.length} producto{lineas.length !== 1 ? "s" : ""} · {piezas} bulto{piezas !== 1 ? "s" : ""}</span>
             </div>
+            {enRuta && (
+              <div className="ne-paradas-tabs" role="tablist" aria-label="A qué parada va lo que escaneas">
+                <span className="muted">Lo que escaneas va a:</span>
+                {paradas.map((p, i) => {
+                  const n = lineas.filter(l => l.parada === p).reduce((s, l) => s + l.qty, 0)
+                  return (
+                    <button key={p} role="tab" aria-selected={activa === p} className={"ne-parada-tab" + (activa === p ? " sel" : "")}
+                      onClick={() => { setActiva(p); enfocarScan() }} title={`Alt+${i + 1}`}>
+                      <span className="ne-parada-n">{i + 1}</span> {cortoDe(p)} <span className="muted">· {n}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             <div className="card-body ne-lineas">
               {lineas.length === 0 ? (
                 <div className="ne-vacio"><Icon name="truck" size={34} /><span>Todavía no se ha escaneado nada</span></div>
               ) : (
                 <AnimatePresence initial={false}>
-                  {lineas.map(l => (
-                    <motion.div key={l.key} layout className={"ne-linea" + (ultimo?.key === l.key ? " ne-reciente" : "") + (l.qty > l.disponibles ? " ne-pasado" : "")}
+                  {paradas.flatMap((parada, pi) => [
+                    ...(enRuta ? [
+                      <motion.div key={"cab-" + parada} layout className={"ne-parada-cab" + (activa === parada ? " sel" : "")}>
+                        <span className="ne-parada-n">{pi + 1}</span> Parada {pi + 1} · {cortoDe(parada)}
+                        {!lineas.some(l => l.parada === parada) && <span className="muted"> — todavía nada</span>}
+                      </motion.div>,
+                    ] : []),
+                    ...lineas.filter(l => l.parada === parada).map(l => (
+                    <motion.div key={l.key} layout className={"ne-linea" + (ultimo?.key === l.key ? " ne-reciente" : "") + (pasados.includes(l) ? " ne-pasado" : "")}
                       initial={{ opacity: 0, y: -10 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, x: 30 }} transition={{ duration: 0.25, ease: EASE_OUT }}>
                       <div className="ne-linea-info">
                         <div className="ne-linea-nombre">{l.name}</div>
@@ -230,9 +308,15 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
                           type="number" min="1" value={l.qty} onChange={e => setQty(l.key, parseInt(e.target.value) || 0)} />
                         <button onClick={() => setQty(l.key, l.qty + 1)}>+</button>
                       </div>
+                      {enRuta && paradas.filter(p => p !== l.parada).map(p => (
+                        <button key={p} className="btn btn-default btn-sm ne-mover" onClick={() => moverLinea(l, p)} title={`Pasar a la parada de ${cortoDe(p)}`}>
+                          → {cortoDe(p)}
+                        </button>
+                      ))}
                       <button className="btn btn-ghost btn-sm" style={{ color: "var(--err)" }} onClick={() => { setQty(l.key, 0); enfocarScan() }} aria-label="Quitar"><Icon name="x" size={12} /></button>
                     </motion.div>
-                  ))}
+                  )),
+                  ])}
                 </AnimatePresence>
               )}
             </div>
@@ -243,14 +327,25 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
         <div className="card ne-datos">
           <div className="card-body" style={{ display: "flex", flexDirection: "column", gap: 14 }}>
             <div>
-              <label className="ne-etiqueta">¿A dónde va?</label>
+              <label className="ne-etiqueta">¿A dónde va? <span className="muted">(toca otra para hacer ruta)</span></label>
               <div className="ne-destinos">
-                {DESTINOS.map(d => (
-                  <button key={d.id} className={"ne-destino" + (destino === d.id ? " sel" : "")} onClick={() => setDestino(d.id)}>
-                    <Icon name="building" size={18} /> {d.label}
-                  </button>
-                ))}
+                {DESTINOS.map(d => {
+                  const i = paradas.indexOf(d.id)
+                  return (
+                    <button key={d.id} className={"ne-destino" + (i >= 0 ? " sel" : "")} onClick={() => tocarParada(d.id)}
+                      aria-pressed={i >= 0} title={i >= 0 && enRuta ? "Tocar para quitarla de la ruta" : ""}>
+                      {enRuta && i >= 0 && <span className="ne-destino-orden">{i + 1}</span>}
+                      <Icon name="building" size={18} /> {d.label}
+                    </button>
+                  )
+                })}
               </div>
+              {enRuta && (
+                <div className="ne-ruta">
+                  <Icon name="truck" size={13} /> Ruta: <strong>{paradas.map(cortoDe).join(" → ")}</strong>
+                  <button className="btn btn-ghost btn-sm" onClick={invertirRuta}>⇅ Cambiar orden</button>
+                </div>
+              )}
             </div>
             <div>
               <label className="ne-etiqueta">¿Quién lo manda?</label>
@@ -274,7 +369,7 @@ export default function NuevoEnvio({ user, usuarios, onCerrar, onListo, addToast
             )}
 
             <button className="btn btn-wine btn-lg" style={{ justifyContent: "center" }} disabled={!!falta || guardando} onClick={registrar}>
-              <Icon name="truck" size={16} /> {guardando ? "Registrando…" : "Registrar carga"}
+              <Icon name="truck" size={16} /> {guardando ? "Registrando…" : enRuta ? `Registrar ruta (${paradas.length} paradas)` : "Registrar carga"}
             </button>
             {falta && <div className="muted" style={{ fontSize: 12, textAlign: "center" }}>{falta}</div>}
             <div className="muted" style={{ fontSize: 11, textAlign: "center" }}>Después, en la tarjeta del envío, «Iniciar envío» cuando el camión salga.</div>
