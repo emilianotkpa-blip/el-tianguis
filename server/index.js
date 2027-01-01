@@ -549,7 +549,11 @@ async function iaAplicarPropuesta(id, por) {
           const i = pres.findIndex(x => String(x.id) === pid)
           if (i >= 0) pres[i] = { ...pres[i], ...campos }
         }
-        pres.push(...ops.presNuevas)
+        // Cada nueva entra en su lugar por piezas: el paquete de 10 antes de la caja de 50
+        for (const nueva of ops.presNuevas) {
+          const i = pres.findIndex(x => Number(x.factor) > Number(nueva.factor))
+          if (i < 0) pres.push(nueva); else pres.splice(i, 0, nueva)
+        }
         update.Presentaciones = JSON.stringify(pres)
       }
       if (Object.keys(update).length > 1) await nocoPatch(T.productos, update)

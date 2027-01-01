@@ -64,6 +64,13 @@ function buildPresFromTipo(tipoId) {
 // editarSku: modo "solo editor" (se abre desde Ventas o Venta rápida sobre la
 // nota). Muestra únicamente la ventana de editar ese producto; al cerrar o
 // guardar avisa con onCerrarEditor(guardado) y la nota sigue igual.
+// Una presentación sin nivel (hecha a mano en la base o por una versión vieja
+// de Tianguis IA) no cuenta como paquete ni caja en el inventario
+const nivelSupuesto = (x) => Number(x.factor) === 1 ? "pieza"
+  : /\bbulto/i.test(x.label ?? "") ? "bulto"
+  : /\bcaja/i.test(x.label ?? "") ? "caja"
+  : x.factor == null ? "gramo" : "paquete"
+
 export default function ProductosPage({ addToast, user, sucursalActiva, editarSku, onCerrarEditor }) {
   const [productos, setProductos] = useState([])
   const [loading, setLoading]     = useState(true)
@@ -150,6 +157,7 @@ export default function ProductosPage({ addToast, user, sucursalActiva, editarSk
     const pres = Array.isArray(p.presentaciones) && p.presentaciones.length
       ? p.presentaciones.map(x => ({
           ...x,
+          nivel:         x.nivel || nivelSupuesto(x),
           activo:        x.activo !== false ? true : false,
           precio:        String(x.precio ?? ""),
           codigoBarras:  x.codigoBarras ?? "",
@@ -451,6 +459,13 @@ export default function ProductosPage({ addToast, user, sucursalActiva, editarSk
   const setPresMayoreo = (idx, val) => {
     setPresentaciones(prev => prev.map((p, i) => i === idx ? { ...p, precioMayoreo: val } : p))
   }
+  // Orden de las presentaciones (así salen al vender): arrastrando la agarradera
+  const [agarrada, setAgarrada]     = useState(null)
+  const [arrastrando, setArrastrando] = useState(null)
+  const moverPres = (de, a) => setPresentaciones(prev => {
+    const l = [...prev]; const [x] = l.splice(de, 1); l.splice(a, 0, x); return l
+  })
+
   const toggleMayoreo = (idx) => {
     setPresentaciones(prev => prev.map((p, i) => {
       if (i !== idx) return p
@@ -517,12 +532,16 @@ export default function ProductosPage({ addToast, user, sucursalActiva, editarSk
     if (!editing && !form.codigoBarras?.trim()) return addToast({ kind: "err", msg: "El código de barras es obligatorio" })
     const presActivas = presentaciones.filter(p => p.activo)
     if (presActivas.length === 0) return addToast({ kind: "err", msg: "Configura al menos una presentación activa" })
+    // Las apagadas que ya tenía el producto se guardan apagadas (p. ej. una
+    // que espera precio); las de la plantilla del tipo que nunca se usaron, no
+    const yaTenia = new Set((editing?.presentaciones ?? []).map(x => String(x.id)))
+    const aGuardar = presentaciones.filter(p => p.activo || yaTenia.has(String(p.id)))
     setSaving(true)
     try {
-      const presPayload = presActivas.map(p => ({
+      const presPayload = aGuardar.map(p => ({
         id: p.id, label: p.label, factor: p.factor ?? null,
         nivel: p.nivel, precio: parseFloat(p.precio) || 0,
-        activo: true,
+        activo: p.activo !== false,
         descuento: p.descuento || false,
         codigoBarras: p.codigoBarras?.trim() || "",
         mayoreo: p.mayoreo || false,
@@ -1180,7 +1199,13 @@ export default function ProductosPage({ addToast, user, sucursalActiva, editarSk
               <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                 {presentaciones.map((pres, idx) => {
                   return (
-                    <div key={pres.id} style={{
+                    <div key={pres.id}
+                      className={"pres-card" + (arrastrando === idx ? " arrastrando" : "")}
+                      draggable={agarrada === idx}
+                      onDragStart={e => { setArrastrando(idx); e.dataTransfer.effectAllowed = "move"; e.dataTransfer.setData("text/plain", String(idx)) }}
+                      onDragOver={e => { if (arrastrando == null) return; e.preventDefault(); if (arrastrando !== idx) { moverPres(arrastrando, idx); setArrastrando(idx) } }}
+                      onDragEnd={() => { setArrastrando(null); setAgarrada(null) }}
+                      style={{
                       background: pres.activo ? "var(--bg-sunken)" : "transparent",
                       borderRadius: 6,
                       opacity: pres.activo ? 1 : 0.45,
@@ -1190,10 +1215,20 @@ export default function ProductosPage({ addToast, user, sucursalActiva, editarSk
                       {/* Fila principal */}
                       <div className="pres-row" style={{
                         display: "grid",
-                        gridTemplateColumns: "28px 1fr 96px 100px 52px auto",
+                        gridTemplateColumns: "18px 28px 1fr 96px 100px 52px auto",
                         alignItems: "center",
                         gap: 6,
                       }}>
+                        {/* Agarradera: arrastra (o flechas ↑↓) para cambiar el orden en que se ofrecen */}
+                        <button type="button" className="pres-grip" title="Arrastra para mover (o usa ↑ ↓)"
+                          aria-label={`Mover ${pres.label}`}
+                          onPointerDown={() => setAgarrada(idx)} onPointerUp={() => { if (arrastrando == null) setAgarrada(null) }}
+                          onKeyDown={e => {
+                            if (e.key === "ArrowUp" && idx > 0) { e.preventDefault(); moverPres(idx, idx - 1); requestAnimationFrame(() => document.querySelectorAll(".pres-grip")[idx - 1]?.focus()) }
+                            if (e.key === "ArrowDown" && idx < presentaciones.length - 1) { e.preventDefault(); moverPres(idx, idx + 1); requestAnimationFrame(() => document.querySelectorAll(".pres-grip")[idx + 1]?.focus()) }
+                          }}>
+                          <Icon name="grip" size={14} />
+                        </button>
                         {/* Toggle */}
                         <input
                           type="checkbox"

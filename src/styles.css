@@ -6247,3 +6247,11 @@ tr.su-pagado td { background: color-mix(in srgb, var(--ok) 4%, transparent); }
 .pe-chip button { border: 0; background: none; color: var(--text-muted); cursor: pointer; display: grid; place-items: center; padding: 2px; }
 .pe-filtro { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; padding: 10px 14px; border-radius: var(--radius-md); background: color-mix(in srgb, var(--warn) 10%, var(--bg-elev)); border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent); font-size: var(--fs-sm); }
 .pe-filtro span { flex: 1; min-width: 0; }
+
+/* Presentaciones: agarradera para ordenar */
+.pres-grip { display: grid; place-items: center; width: 18px; height: 26px; padding: 0; border: 0; border-radius: 4px; background: transparent; color: var(--text-muted); cursor: grab; opacity: .55; transition: opacity var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease); touch-action: none; }
+.pres-card:hover .pres-grip, .pres-grip:focus-visible { opacity: 1; }
+.pres-grip:hover { background: var(--bg-elev); }
+.pres-grip:active { cursor: grabbing; }
+.pres-grip:focus-visible { outline: 2px solid var(--wine-600); outline-offset: 1px; }
+.pres-card.arrastrando { outline: 2px dashed var(--gold-500); outline-offset: 1px; opacity: .85 !important; }

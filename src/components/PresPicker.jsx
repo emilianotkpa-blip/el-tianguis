@@ -1,4 +1,10 @@
 import { esCajaConPrecioReal, conPrecioRealCaja } from "../preciosCliente"
+
+// Cuánto menos paga, en %: entero, o con un decimal si es menos de 10%
+const pctAhorro = (normal, real) => {
+  const v = (1 - real / normal) * 100
+  return v < 10 ? Math.round(v * 10) / 10 : Math.round(v)
+}
 import { useEffect, useRef, useState } from "react"
 import { useRejillaTeclado } from "../teclado"
 import Icon from "./Icon"
@@ -206,7 +212,7 @@ export default function PresPicker({ producto, suc, onSelect, onClose, cart, onA
                     <div className="pp-caja-real">
                       <s>{fmtMoney(p.precio)}</s>
                       <strong>{fmtMoney(p.precioMayoreo)}</strong>
-                      {p.precio > p.precioMayoreo && <small>ahorra {fmtMoney(p.precio - p.precioMayoreo)}</small>}
+                      {p.precio > p.precioMayoreo && <small>ahorra {fmtMoney(p.precio - p.precioMayoreo)} · {pctAhorro(p.precio, p.precioMayoreo)}%</small>}
                     </div>
                   ) : (
                   <div style={{ fontFamily: "var(--font-mono)", fontWeight: 700, fontSize: 16, color: "var(--wine-700)" }}>
